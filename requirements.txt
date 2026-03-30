@@ -1,0 +1,2 @@
+ijson==3.2.3
+mysql-connector-python==9.2.0
