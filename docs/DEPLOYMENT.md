@@ -22,7 +22,7 @@ The importer:
 
 - reads the JSON file in streaming mode
 - creates a fresh database
-- creates the `ticket_imports` table
+- creates the relational destination tables
 - inserts the JSON records in batches
 
 ## Prerequisites
@@ -266,7 +266,7 @@ What should happen:
 1. MariaDB starts if needed
 2. the importer container runs once
 3. a new database named like `unifibregps_20260330143015` is created
-4. `ticket_imports` is created in that database
+4. `tickets` and the child history tables are created in that database
 5. the JSON file is imported in batches
 
 ## Step 13: Verify the import succeeded
@@ -280,13 +280,13 @@ docker compose exec mariadb mariadb -uroot -p"$MARIADB_ROOT_PASSWORD" -e "SHOW D
 Pick the newest database and count rows:
 
 ```bash
-docker compose exec mariadb mariadb -uroot -p"$MARIADB_ROOT_PASSWORD" unifibregps_20260330143015 -e "SELECT COUNT(*) AS rows_loaded FROM ticket_imports;"
+docker compose exec mariadb mariadb -uroot -p"$MARIADB_ROOT_PASSWORD" unifibregps_20260330143015 -e "SELECT COUNT(*) AS rows_loaded FROM tickets;"
 ```
 
 Inspect a few sample records:
 
 ```bash
-docker compose exec mariadb mariadb -uroot -p"$MARIADB_ROOT_PASSWORD" unifibregps_20260330143015 -e "SELECT id_ticket, ref_demande, statut FROM ticket_imports LIMIT 10;"
+docker compose exec mariadb mariadb -uroot -p"$MARIADB_ROOT_PASSWORD" unifibregps_20260330143015 -e "SELECT id_ticket, ref_demande, statut FROM tickets LIMIT 10;"
 ```
 
 ## Step 14: Configure scheduled execution with cron
@@ -360,7 +360,7 @@ docker compose exec mariadb mariadb -uroot -p"$MARIADB_ROOT_PASSWORD" -e "SHOW D
 Query a specific run:
 
 ```bash
-docker compose exec mariadb mariadb -uroot -p"$MARIADB_ROOT_PASSWORD" unifibregps_20260330143015 -e "SELECT COUNT(*) FROM ticket_imports;"
+docker compose exec mariadb mariadb -uroot -p"$MARIADB_ROOT_PASSWORD" unifibregps_20260330143015 -e "SELECT COUNT(*) FROM tickets;"
 ```
 
 ## Step 17: Plan retention for old databases
@@ -485,5 +485,5 @@ Deployment is complete when all of the following are true:
 - `docker compose build importer` succeeds
 - `./scripts/run_import.sh` succeeds
 - at least one `unifibregps_yyyymmddhhmmss` database exists
-- `ticket_imports` contains rows in the newest database
+- `tickets` contains rows in the newest database
 - cron is configured and logging to a file

@@ -1,12 +1,9 @@
 #!/usr/bin/env python3
-import hashlib
-import json
 import logging
 import os
 import re
 import sys
 import time
-from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from typing import Iterator
@@ -23,60 +20,11 @@ logging.basicConfig(
 )
 logger = logging.getLogger("json-importer")
 
-
-@dataclass
-class RecordRow:
-    source_file: str
-    record_index: int
-    content_hash: str
-    id_ticket: str | None
-    ref_demande: str | None
-    statut: str | None
-    date_modif: datetime | None
-    date_creation_ticket: datetime | None
-    payload_json: str
-
-
 def env(name: str, default: str | None = None) -> str:
     value = os.getenv(name, default)
     if value is None or value == "":
         raise RuntimeError(f"Missing required environment variable: {name}")
     return value
-
-
-def parse_fr_datetime(value: str | None) -> datetime | None:
-    if not value:
-        return None
-    value = value.strip()
-    if not value:
-        return None
-    for fmt in ("%d/%m/%Y %H:%M:%S", "%d/%m/%Y"):
-        try:
-            return datetime.strptime(value, fmt)
-        except ValueError:
-            continue
-    logger.warning("Unparsed date value %r", value)
-    return None
-
-
-def stream_records(json_path: Path) -> Iterator[dict]:
-    with json_path.open("rb") as handle:
-        yield from ijson.items(handle, "item")
-
-
-def build_row(record: dict, source_file: str, record_index: int) -> RecordRow:
-    payload_json = json.dumps(record, ensure_ascii=False, separators=(",", ":"), sort_keys=True)
-    return RecordRow(
-        source_file=source_file,
-        record_index=record_index,
-        content_hash=hashlib.sha256(payload_json.encode("utf-8")).hexdigest(),
-        id_ticket=to_optional_str(record.get("id_ticket")),
-        ref_demande=to_optional_str(record.get("ref_demande")),
-        statut=to_optional_str(record.get("statut")),
-        date_modif=parse_fr_datetime(record.get("date_modif")),
-        date_creation_ticket=parse_fr_datetime(record.get("date_creation_ticket")),
-        payload_json=payload_json,
-    )
 
 
 def to_optional_str(value) -> str | None:
@@ -86,8 +34,37 @@ def to_optional_str(value) -> str | None:
     return text or None
 
 
+def parse_fr_datetime(value: str | None) -> datetime | None:
+    value = to_optional_str(value)
+    if not value:
+        return None
+    for fmt in ("%d/%m/%Y %H:%M:%S", "%d/%m/%Y"):
+        try:
+            return datetime.strptime(value, fmt)
+        except ValueError:
+            continue
+    logger.warning("Unparsed datetime value %r", value)
+    return None
+
+
+def parse_fr_date(value: str | None):
+    parsed = parse_fr_datetime(value)
+    return parsed.date() if parsed else None
+
+
+def normalize_bool(value):
+    if value is None:
+        return None
+    return bool(value)
+
+
 def sql_quote(value: str) -> str:
     return "'" + value.replace("\\", "\\\\").replace("'", "\\'") + "'"
+
+
+def stream_records(json_path: Path) -> Iterator[dict]:
+    with json_path.open("rb") as handle:
+        yield from ijson.items(handle, "item")
 
 
 def connect_with_retry(max_attempts: int = 20, sleep_seconds: int = 3):
@@ -140,76 +117,266 @@ def grant_database_access(cursor, database_name: str) -> None:
 def ensure_schema(cursor) -> None:
     cursor.execute(
         """
-        CREATE TABLE IF NOT EXISTS ticket_imports (
+        CREATE TABLE IF NOT EXISTS tickets (
             id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
             source_file VARCHAR(255) NOT NULL,
             record_index INT NOT NULL,
-            content_hash CHAR(64) NOT NULL,
-            id_ticket VARCHAR(64) NULL,
-            ref_demande VARCHAR(128) NULL,
-            statut VARCHAR(255) NULL,
-            date_modif DATETIME NULL,
+            nds VARCHAR(255) NULL,
+            bilan_propose BOOLEAN NULL,
+            cas_usage VARCHAR(255) NULL,
+            cid VARCHAR(255) NULL,
+            civilite VARCHAR(64) NULL,
+            code_postal VARCHAR(32) NULL,
+            date_creation_demande DATE NULL,
             date_creation_ticket DATETIME NULL,
-            payload JSON NOT NULL,
+            date_fin_demande DATE NULL,
+            date_fin_estimee DATETIME NULL,
+            date_modif DATETIME NULL,
+            date_rdv_client DATETIME NULL,
+            date_rdvtech DATETIME NULL,
+            date_reveil DATETIME NULL,
+            dernier_commentaire TEXT NULL,
+            dernier_conseiller VARCHAR(255) NULL,
+            entite_client VARCHAR(255) NULL,
+            entite_traitement VARCHAR(255) NULL,
+            evol_demande TEXT NULL,
+            id_canal VARCHAR(64) NULL,
+            id_cas_usage INT NULL,
+            id_offre VARCHAR(255) NULL,
+            id_ticket VARCHAR(64) NULL,
+            label_offre VARCHAR(255) NULL,
+            mmverite VARCHAR(255) NULL,
+            mobile_contact VARCHAR(64) NULL,
+            motif TEXT NULL,
+            msisdn VARCHAR(64) NULL,
+            nom_boutique VARCHAR(255) NULL,
+            nom_client VARCHAR(255) NULL,
+            nom_du_test VARCHAR(255) NULL,
+            observation TEXT NULL,
+            pid_cliend VARCHAR(255) NULL,
+            prenom_client VARCHAR(255) NULL,
+            prevision_j90 VARCHAR(255) NULL,
+            priorite INT NULL,
+            ref_demande VARCHAR(128) NULL,
+            ref_ext2 VARCHAR(255) NULL,
+            ref_ext3 VARCHAR(255) NULL,
+            ref_ext4 VARCHAR(255) NULL,
+            ref_ext5 VARCHAR(255) NULL,
+            ref_ext6 VARCHAR(255) NULL,
+            sans_interaction BOOLEAN NULL,
+            score INT NULL,
+            situation VARCHAR(255) NULL,
+            statut VARCHAR(255) NULL,
+            statut_oceane VARCHAR(255) NULL,
+            vigilance BOOLEAN NULL,
             imported_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
             PRIMARY KEY (id),
-            UNIQUE KEY uq_ticket_imports_content_hash (content_hash),
-            KEY idx_ticket_imports_ticket (id_ticket),
-            KEY idx_ticket_imports_ref_demande (ref_demande),
-            KEY idx_ticket_imports_date_modif (date_modif)
+            UNIQUE KEY uq_tickets_source_record (source_file, record_index),
+            KEY idx_tickets_id_ticket (id_ticket),
+            KEY idx_tickets_ref_demande (ref_demande),
+            KEY idx_tickets_date_modif (date_modif),
+            KEY idx_tickets_statut (statut)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+        """
+    )
+    cursor.execute(
+        """
+        CREATE TABLE IF NOT EXISTS ticket_phase_history (
+            id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+            ticket_id BIGINT UNSIGNED NOT NULL,
+            sequence_no INT NOT NULL,
+            phase_date DATETIME NULL,
+            etape VARCHAR(255) NULL,
+            message TEXT NULL,
+            utilisateur VARCHAR(255) NULL,
+            PRIMARY KEY (id),
+            UNIQUE KEY uq_ticket_phase_history (ticket_id, sequence_no),
+            KEY idx_ticket_phase_history_ticket (ticket_id),
+            CONSTRAINT fk_ticket_phase_history_ticket
+                FOREIGN KEY (ticket_id) REFERENCES tickets(id)
+                ON DELETE CASCADE
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+        """
+    )
+    cursor.execute(
+        """
+        CREATE TABLE IF NOT EXISTS ticket_demande_history (
+            id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+            ticket_id BIGINT UNSIGNED NOT NULL,
+            sequence_no INT NOT NULL,
+            profil VARCHAR(255) NULL,
+            utilisateur VARCHAR(255) NULL,
+            statut VARCHAR(255) NULL,
+            PRIMARY KEY (id),
+            UNIQUE KEY uq_ticket_demande_history (ticket_id, sequence_no),
+            KEY idx_ticket_demande_history_ticket (ticket_id),
+            CONSTRAINT fk_ticket_demande_history_ticket
+                FOREIGN KEY (ticket_id) REFERENCES tickets(id)
+                ON DELETE CASCADE
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+        """
+    )
+    cursor.execute(
+        """
+        CREATE TABLE IF NOT EXISTS ticket_propositions (
+            id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+            ticket_id BIGINT UNSIGNED NOT NULL,
+            sequence_no INT NOT NULL,
+            added_ts DATETIME NULL,
+            comment_text TEXT NULL,
+            login_name VARCHAR(255) NULL,
+            proposition_text TEXT NULL,
+            response_du_client TEXT NULL,
+            PRIMARY KEY (id),
+            UNIQUE KEY uq_ticket_propositions (ticket_id, sequence_no),
+            KEY idx_ticket_propositions_ticket (ticket_id),
+            CONSTRAINT fk_ticket_propositions_ticket
+                FOREIGN KEY (ticket_id) REFERENCES tickets(id)
+                ON DELETE CASCADE
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
         """
     )
 
 
-def insert_batch(cursor, batch: list[RecordRow]) -> int:
+def transform_ticket(record: dict, source_file: str, record_index: int) -> dict:
+    return {
+        "source_file": source_file,
+        "record_index": record_index,
+        "nds": to_optional_str(record.get("NDS")),
+        "bilan_propose": normalize_bool(record.get("bilan_propose")),
+        "cas_usage": to_optional_str(record.get("cas_usage")),
+        "cid": to_optional_str(record.get("cid")),
+        "civilite": to_optional_str(record.get("civilite")),
+        "code_postal": to_optional_str(record.get("code_postal")),
+        "date_creation_demande": parse_fr_date(record.get("date_creation_demande")),
+        "date_creation_ticket": parse_fr_datetime(record.get("date_creation_ticket")),
+        "date_fin_demande": parse_fr_date(record.get("date_fin_demande")),
+        "date_fin_estimee": parse_fr_datetime(record.get("date_fin_estimee")),
+        "date_modif": parse_fr_datetime(record.get("date_modif")),
+        "date_rdv_client": parse_fr_datetime(record.get("date_rdv_client")),
+        "date_rdvtech": parse_fr_datetime(record.get("date_rdvtech")),
+        "date_reveil": parse_fr_datetime(record.get("date_reveil")),
+        "dernier_commentaire": to_optional_str(record.get("dernier_commentaire")),
+        "dernier_conseiller": to_optional_str(record.get("dernier_conseiller")),
+        "entite_client": to_optional_str(record.get("entite_client")),
+        "entite_traitement": to_optional_str(record.get("entite_traitement")),
+        "evol_demande": to_optional_str(record.get("evol_demande")),
+        "id_canal": to_optional_str(record.get("id_canal")),
+        "id_cas_usage": record.get("id_cas_usage"),
+        "id_offre": to_optional_str(record.get("id_offre")),
+        "id_ticket": to_optional_str(record.get("id_ticket")),
+        "label_offre": to_optional_str(record.get("label_offre")),
+        "mmverite": to_optional_str(record.get("mmverite")),
+        "mobile_contact": to_optional_str(record.get("mobile_contact")),
+        "motif": to_optional_str(record.get("motif")),
+        "msisdn": to_optional_str(record.get("msisdn")),
+        "nom_boutique": to_optional_str(record.get("nom_boutique")),
+        "nom_client": to_optional_str(record.get("nom_client")),
+        "nom_du_test": to_optional_str(record.get("nom_du_test")),
+        "observation": to_optional_str(record.get("observation")),
+        "pid_cliend": to_optional_str(record.get("pid_cliend")),
+        "prenom_client": to_optional_str(record.get("prenom_client")),
+        "prevision_j90": to_optional_str(record.get("prevision_J90")),
+        "priorite": record.get("priorite"),
+        "ref_demande": to_optional_str(record.get("ref_demande")),
+        "ref_ext2": to_optional_str(record.get("ref_ext2")),
+        "ref_ext3": to_optional_str(record.get("ref_ext3")),
+        "ref_ext4": to_optional_str(record.get("ref_ext4")),
+        "ref_ext5": to_optional_str(record.get("ref_ext5")),
+        "ref_ext6": to_optional_str(record.get("ref_ext6")),
+        "sans_interaction": normalize_bool(record.get("sans_interaction")),
+        "score": record.get("score"),
+        "situation": to_optional_str(record.get("situation")),
+        "statut": to_optional_str(record.get("statut")),
+        "statut_oceane": to_optional_str(record.get("statut_oceane")),
+        "vigilance": normalize_bool(record.get("vigilance")),
+    }
+
+
+def insert_ticket(cursor, ticket: dict) -> int:
+    placeholders = ", ".join(["%s"] * len(ticket))
+    columns = ", ".join(ticket.keys())
+    cursor.execute(
+        f"INSERT INTO tickets ({columns}) VALUES ({placeholders})",
+        list(ticket.values()),
+    )
+    return cursor.lastrowid
+
+
+def insert_phase_history(cursor, ticket_id: int, entries: list[dict]) -> None:
+    if not entries:
+        return
     cursor.executemany(
         """
-        INSERT INTO ticket_imports (
-            source_file,
-            record_index,
-            content_hash,
-            id_ticket,
-            ref_demande,
-            statut,
-            date_modif,
-            date_creation_ticket,
-            payload
-        )
-        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
-        ON DUPLICATE KEY UPDATE
-            source_file = VALUES(source_file),
-            record_index = VALUES(record_index),
-            id_ticket = VALUES(id_ticket),
-            ref_demande = VALUES(ref_demande),
-            statut = VALUES(statut),
-            date_modif = VALUES(date_modif),
-            date_creation_ticket = VALUES(date_creation_ticket),
-            payload = VALUES(payload)
+        INSERT INTO ticket_phase_history (
+            ticket_id, sequence_no, phase_date, etape, message, utilisateur
+        ) VALUES (%s, %s, %s, %s, %s, %s)
         """,
         [
             (
-                row.source_file,
-                row.record_index,
-                row.content_hash,
-                row.id_ticket,
-                row.ref_demande,
-                row.statut,
-                row.date_modif,
-                row.date_creation_ticket,
-                row.payload_json,
+                ticket_id,
+                index,
+                parse_fr_datetime(entry.get("Date")),
+                to_optional_str(entry.get("Etape")),
+                to_optional_str(entry.get("Message")),
+                to_optional_str(entry.get("Utilisateur")),
             )
-            for row in batch
+            for index, entry in enumerate(entries, start=1)
         ],
     )
-    return cursor.rowcount
+
+
+def insert_demande_history(cursor, ticket_id: int, entries: list[dict]) -> None:
+    if not entries:
+        return
+    cursor.executemany(
+        """
+        INSERT INTO ticket_demande_history (
+            ticket_id, sequence_no, profil, utilisateur, statut
+        ) VALUES (%s, %s, %s, %s, %s)
+        """,
+        [
+            (
+                ticket_id,
+                index,
+                to_optional_str(entry.get("Profil")),
+                to_optional_str(entry.get("Utilisateur")),
+                to_optional_str(entry.get("statut")),
+            )
+            for index, entry in enumerate(entries, start=1)
+        ],
+    )
+
+
+def insert_propositions(cursor, ticket_id: int, entries: list[dict]) -> None:
+    if not entries:
+        return
+    cursor.executemany(
+        """
+        INSERT INTO ticket_propositions (
+            ticket_id, sequence_no, added_ts, comment_text, login_name, proposition_text, response_du_client
+        ) VALUES (%s, %s, %s, %s, %s, %s, %s)
+        """,
+        [
+            (
+                ticket_id,
+                index,
+                parse_fr_datetime(entry.get("addedTs")),
+                to_optional_str(entry.get("comment")),
+                to_optional_str(entry.get("loginName")),
+                to_optional_str(entry.get("proposition")),
+                to_optional_str(entry.get("responseDuClient")),
+            )
+            for index, entry in enumerate(entries, start=1)
+            if isinstance(entry, dict)
+        ],
+    )
 
 
 def import_file(json_path: Path, batch_size: int) -> tuple[str, int]:
     connection = connect_with_retry()
-    inserted_or_updated = 0
-    batch: list[RecordRow] = []
     database_name = build_database_name()
+    processed_records = 0
 
     try:
         with connection.cursor() as cursor:
@@ -220,20 +387,21 @@ def import_file(json_path: Path, batch_size: int) -> tuple[str, int]:
             connection.commit()
 
             for index, record in enumerate(stream_records(json_path), start=1):
-                batch.append(build_row(record, json_path.name, index))
+                ticket = transform_ticket(record, json_path.name, index)
+                ticket_id = insert_ticket(cursor, ticket)
+                insert_phase_history(cursor, ticket_id, record.get("phase_history") or [])
+                insert_demande_history(cursor, ticket_id, record.get("demande_history") or [])
+                insert_propositions(cursor, ticket_id, record.get("proposition") or [])
+                processed_records += 1
 
-                if len(batch) >= batch_size:
-                    inserted_or_updated += insert_batch(cursor, batch)
+                if processed_records % batch_size == 0:
                     connection.commit()
-                    logger.info("Processed %s records", index)
-                    batch.clear()
+                    logger.info("Processed %s records", processed_records)
 
-            if batch:
-                inserted_or_updated += insert_batch(cursor, batch)
-                connection.commit()
+            connection.commit()
 
         logger.info("Finished importing %s into database %s", json_path.name, database_name)
-        return database_name, inserted_or_updated
+        return database_name, processed_records
     finally:
         connection.close()
 
@@ -247,13 +415,13 @@ def main() -> int:
         return 1
 
     try:
-        database_name, changed_rows = import_file(json_path, batch_size)
+        database_name, processed_records = import_file(json_path, batch_size)
     except Exception:
         logger.exception("Import failed")
         return 1
 
     logger.info("Created database: %s", database_name)
-    logger.info("Rows inserted or refreshed: %s", changed_rows)
+    logger.info("Rows inserted into tickets: %s", processed_records)
     return 0
 
 

@@ -32,7 +32,6 @@ Why:
 Used as the destination database.
 
 Why:
-- Supports JSON columns.
 - Familiar MySQL-compatible operational model.
 - Easy to deploy in Docker.
 - Supports straightforward creation of timestamped databases per import run.

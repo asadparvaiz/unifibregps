@@ -5,11 +5,11 @@ This project imports the JSON file in this folder into a new MariaDB database us
 ## What it does
 
 - Streams the top-level JSON array with `ijson`.
-- Stores each source record as JSON in MariaDB.
-- Extracts a few searchable fields such as `id_ticket`, `ref_demande`, `statut`, and dates.
+- Imports the top-level ticket fields into SQL columns in a relational table.
+- Imports nested arrays into separate child tables instead of storing raw JSON.
 - Creates a fresh destination database on each run using a timestamp suffix.
 - Creates the destination table automatically inside that database.
-- Uses a SHA-256 hash of the normalized record as a unique key inside each run-specific database.
+- Preserves ticket histories in dedicated SQL tables.
 
 ## Files
 
@@ -88,7 +88,7 @@ If you prefer to keep cron simpler, use the wrapper script:
 - `JSON_FILE` in `.env` must point to the file path as seen inside the container.
 - The importer uses root-level MariaDB credentials to create a new database and then grants the app user access to it.
 - The importer creates a new database on every run using `MARIADB_DATABASE_PREFIX` plus the current timestamp.
-- The current schema keeps each original record in the `payload` JSON column so nested arrays are preserved.
+- The current schema uses a relational model: `tickets`, `ticket_phase_history`, `ticket_demande_history`, and `ticket_propositions`.
 
 ## Documentation
 

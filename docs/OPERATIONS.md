@@ -164,7 +164,7 @@ docker compose exec mariadb mariadb -uroot -p"$MARIADB_ROOT_PASSWORD" -e "SHOW D
 ### Query a specific run database
 
 ```bash
-docker compose exec mariadb mariadb -uroot -p"$MARIADB_ROOT_PASSWORD" unifibregps_20260330140500 -e "SELECT COUNT(*) FROM ticket_imports;"
+docker compose exec mariadb mariadb -uroot -p"$MARIADB_ROOT_PASSWORD" unifibregps_20260330140500 -e "SELECT COUNT(*) FROM tickets;"
 ```
 
 ## Troubleshooting

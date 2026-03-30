@@ -22,10 +22,10 @@ The importer in `app/import_json.py` follows this sequence:
 3. Connect to MariaDB with retry logic using root-level credentials.
 4. Create a fresh database using `MARIADB_DATABASE_PREFIX` plus the current timestamp.
 5. Grant the configured application user access to that database.
-6. Create the destination table if it does not exist.
+6. Create the destination tables if they do not exist.
 7. Stream records from the JSON array using `ijson.items(..., "item")`.
 8. Transform each record into a `RecordRow`.
-9. Batch insert into MariaDB with `executemany`.
+9. Insert one ticket row plus any child history rows.
 10. Commit each batch.
 11. Exit with a non-zero status if any step fails.
 
@@ -48,13 +48,13 @@ If parsing fails, the value is left as `NULL` in MariaDB and a warning is logged
 
 Streams top-level array elements directly from the JSON file. This is the core memory-safety mechanism. The full file is not loaded into Python memory.
 
-### `build_row`
+### `transform_ticket`
 
-Builds a structured row object from one JSON record:
+Builds a structured ticket row from one JSON record:
 
-- converts key searchable fields into explicit columns
-- serializes the full record into `payload_json`
-- computes a SHA-256 hash for deduplication
+- converts scalar fields into SQL-ready values
+- parses date and datetime fields
+- normalizes empty strings into `NULL`
 
 ### `connect_with_retry`
 
@@ -78,15 +78,20 @@ Ensures the configured application user can access the newly created database.
 
 ### `ensure_schema`
 
-Creates the `ticket_imports` table if needed, including:
+Creates the relational tables if needed, including:
 
-- primary key
-- unique key on `content_hash`
-- indexes for common lookup fields
+- `tickets`
+- `ticket_phase_history`
+- `ticket_demande_history`
+- `ticket_propositions`
 
-### `insert_batch`
+### `insert_ticket`
 
-Performs batch upserts with `executemany`. This is more efficient than inserting one row at a time and keeps the run-specific database internally consistent.
+Inserts one ticket row and returns the generated `ticket_id`.
+
+### `insert_phase_history`, `insert_demande_history`, `insert_propositions`
+
+Insert nested array items into their respective child tables.
 
 ### `import_file`
 
@@ -96,7 +101,8 @@ Coordinates the end-to-end import:
 - create a timestamped database
 - grant app-user access
 - ensure schema
-- accumulate records into batches
+- insert ticket rows
+- insert child history rows
 - commit in chunks
 - log progress
 

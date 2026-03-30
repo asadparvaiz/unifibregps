@@ -13,32 +13,32 @@ Consequence:
 - The importer is slightly more specialized than a simple `json.load` script.
 - The implementation remains scalable for larger files.
 
-## 2. Store the full record as JSON
+## 2. Use relational tables instead of storing raw JSON
 
 Decision:
-- Keep the original source record in a MariaDB `JSON` column named `payload`.
+- Import scalar fields into SQL columns and nested arrays into child tables.
 
 Reason:
-- The source contains nested structures that are not worth flattening blindly.
-- Preserving the original payload avoids information loss.
-- Future reporting needs can be handled later without reimporting the file format from scratch.
+- The utility is intended as a SQL import, not a raw archive.
+- Users should be able to query fields directly with normal SQL.
+- The nested arrays have stable enough shapes to model as child tables.
 
 Consequence:
-- The first schema is simple and robust.
-- Querying deep nested values may require JSON functions or later schema refinement.
+- Queries are simpler for reporting and downstream integrations.
+- Schema changes may be needed if the source shape changes materially.
 
-## 3. Extract only a few search columns
+## 3. Normalize nested arrays into child tables
 
 Decision:
-- Promote `id_ticket`, `ref_demande`, `statut`, `date_modif`, and `date_creation_ticket` into normal columns.
+- Split `phase_history`, `demande_history`, and `proposition` into separate tables keyed by `ticket_id`.
 
 Reason:
-- These are likely operational lookup fields.
-- Indexing them is straightforward and useful.
+- Nested arrays should remain queryable without embedding JSON blobs in the main row.
+- This preserves one-to-many relationships explicitly.
 
 Consequence:
-- Common filters are fast.
-- Less obvious fields remain inside `payload` until a real use case justifies modeling them.
+- The schema is more relational and easier to understand.
+- Imports perform more inserts per source record.
 
 ## 4. Create a new database on each run
 
@@ -54,20 +54,7 @@ Consequence:
 - The MariaDB instance will accumulate databases over time.
 - Operational cleanup or retention policy may be needed later.
 
-## 5. Deduplicate by content hash inside each run-specific database
-
-Decision:
-- Use SHA-256 of the normalized JSON record as the unique key.
-
-Reason:
-- The source file may be reimported on a schedule.
-- A stable hash keeps each run-specific database internally clean without relying on one imperfect business key.
-
-Consequence:
-- If a record changes in content, it becomes a distinct hash within that database.
-- Isolation across runs is handled by separate databases, not by a shared table.
-
-## 6. Use Docker Compose
+## 5. Use Docker Compose
 
 Decision:
 - Package both MariaDB and the importer with Docker Compose.
@@ -81,7 +68,7 @@ Consequence:
 - Docker is a required runtime dependency.
 - Operational consistency is much better than host-native scripting.
 
-## 7. Use a host-side shell wrapper for cron
+## 6. Use a host-side shell wrapper for cron
 
 Decision:
 - Add `scripts/run_import.sh` as the standard entrypoint for scheduled runs.
@@ -94,10 +81,10 @@ Consequence:
 - Scheduling is simpler.
 - The script becomes the operational contract for recurring execution.
 
-## 8. Create schema on startup
+## 7. Create schema on startup
 
 Decision:
-- Let the importer create `ticket_imports` automatically.
+- Let the importer create the relational tables automatically.
 
 Reason:
 - The first deployment should require minimal manual SQL work.
