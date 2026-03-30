@@ -89,7 +89,28 @@ What it does:
 3. creates a new timestamped database
 4. exits with the importer status code
 
+## Event-driven execution
+
+If files arrive by SFTP and you want import to start automatically on file completion, use the provided inotify watcher service instead of cron.
+
+Install it:
+
+```bash
+./scripts/install_systemd_units.sh
+```
+
+The watcher:
+
+- runs `inotifywait`
+- watches `JSON_SOURCE_DIR`
+- triggers on `close_write` and `moved_to`
+- invokes `./scripts/run_import.sh`
+
+The importer still keeps its file stability checks as a second safety layer.
+
 ## Cron setup
+
+Use cron only if you prefer scheduled polling. If you want immediate invocation when SFTP finishes a file, use the watcher service above.
 
 Edit the crontab:
 
@@ -141,6 +162,18 @@ docker compose ps
 
 ```bash
 systemctl status mariadb
+```
+
+### View watcher service status
+
+```bash
+sudo systemctl status unifibregps-watch.service
+```
+
+### View watcher logs
+
+```bash
+sudo journalctl -u unifibregps-watch.service -f
 ```
 
 ### View importer logs from a manual run
@@ -203,6 +236,28 @@ Fix:
 - verify `JSON_SOURCE_DIR` points to that host directory
 - verify the importer sees it under `/json-source`
 - verify the file is older than the stability window and is not still being written
+
+### Problem: watcher does not trigger on new SFTP files
+
+Meaning:
+- the watcher service is not running
+- `inotify-tools` is not installed
+- `JSON_SOURCE_DIR` does not match the actual SFTP drop folder
+
+Checks:
+
+```bash
+sudo systemctl status unifibregps-watch.service
+```
+
+```bash
+sudo journalctl -u unifibregps-watch.service -n 100
+```
+
+Fix:
+- install `inotify-tools`
+- confirm `.env` has the correct `JSON_SOURCE_DIR`
+- restart the watcher service after config changes
 
 ### Problem: MariaDB connection retries then fails
 

@@ -20,6 +20,8 @@ This project imports the JSON file in this folder into a new MariaDB database us
 - `.env.example`: environment template for database credentials and runtime settings
 - `scripts/run_import.sh`: wrapper that is suitable for cron
 - `scripts/deploy_ubuntu.sh`: Ubuntu bootstrap script for deployment
+- `scripts/watch_json_drop.sh`: inotify watcher for SFTP-delivered files
+- `scripts/install_systemd_units.sh`: installs the systemd watcher service
 - `docs/ARCHITECTURE.md`: system architecture and data flow
 - `docs/IMPLEMENTATION.md`: code walkthrough and runtime behavior
 - `docs/DECISIONS.md`: implementation decisions and tradeoffs
@@ -64,6 +66,12 @@ Bootstrap script:
 ./scripts/deploy_ubuntu.sh --root-password 'strong_root_password' --app-password 'strong_app_password'
 ```
 
+Automatic invocation on file arrival:
+
+```bash
+./scripts/install_systemd_units.sh
+```
+
 ## First run
 
 ```bash
@@ -90,6 +98,8 @@ If you prefer to keep cron simpler, use the wrapper script:
 ```cron
 30 2 * * * cd /path/to/unifibregps && /path/to/unifibregps/scripts/run_import.sh >> /var/log/unifibregps-import.log 2>&1
 ```
+
+If you want imports to start when SFTP finishes writing a file into the drop folder, use the inotify watcher service instead of cron.
 
 ## Notes
 

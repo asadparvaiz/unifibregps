@@ -1,0 +1,17 @@
+[Unit]
+Description=Watch the Unifibre GPS drop folder and invoke imports
+After=docker.service network-online.target mariadb.service
+Wants=network-online.target
+Requires=docker.service
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/unifibregps
+ExecStart=/opt/unifibregps/scripts/watch_json_drop.sh
+Restart=always
+RestartSec=5
+User=ath
+Group=ath
+
+[Install]
+WantedBy=multi-user.target

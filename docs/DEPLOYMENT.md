@@ -10,7 +10,7 @@ The deployment result is:
 - the importer packaged in Docker
 - `.env` configured with credentials
 - the JSON file mounted into the importer container
-- a repeatable cron job that creates a new database on each run
+- optional automatic invocation when SFTP finishes writing a file into the drop folder
 
 ## Deployment summary
 
@@ -24,6 +24,7 @@ The importer:
 - creates a fresh database
 - creates the relational destination tables
 - inserts the JSON records in batches
+- archives processed files into a zip file
 
 ## Prerequisites
 
@@ -80,6 +81,7 @@ Install Docker and the Compose plugin:
 
 ```bash
 sudo apt install -y docker.io docker-compose-plugin
+sudo apt install -y inotify-tools
 ```
 
 Enable and start Docker:
@@ -267,7 +269,34 @@ What should happen:
 4. `tickets` and the child history tables are created in that database
 5. the JSON file is imported in batches
 
-## Step 13: Verify the import succeeded
+## Step 13: Enable automatic invocation on file arrival
+
+If you want the import to start when SFTP finishes writing a file into `/home/ora/depot/gps`, install the watcher service:
+
+```bash
+./scripts/install_systemd_units.sh
+```
+
+This installs and starts:
+
+- `unifibregps-watch.service`
+
+The service watches the drop folder with `inotifywait` and triggers on:
+
+- `close_write`
+- `moved_to`
+
+## Step 14: Verify the watcher
+
+```bash
+sudo systemctl status unifibregps-watch.service
+```
+
+```bash
+sudo journalctl -u unifibregps-watch.service -f
+```
+
+## Step 15: Verify the import succeeded
 
 List the created databases:
 
@@ -287,7 +316,9 @@ Inspect a few sample records:
 mariadb -h"$MARIADB_HOST" -uroot -p"$MARIADB_ROOT_PASSWORD" unifibregps_20260330143015 -e "SELECT id_ticket, ref_demande, statut FROM tickets LIMIT 10;"
 ```
 
-## Step 14: Configure scheduled execution with cron
+## Step 16: Configure scheduled execution with cron
+
+Skip this if you are using the watcher service and do not want scheduled polling.
 
 Open the crontab:
 
@@ -307,7 +338,7 @@ This will:
 - append logs to `/var/log/unifibregps-import.log`
 - create a new timestamped database on each run
 
-## Step 15: Verify cron and logs
+## Step 17: Verify cron and logs
 
 Check the log file after the first scheduled run:
 
@@ -327,7 +358,7 @@ You can also test the same command manually:
 cd /opt/unifibregps && /opt/unifibregps/scripts/run_import.sh
 ```
 
-## Step 16: Operating the deployment
+## Step 18: Operating the deployment
 
 Useful commands:
 
@@ -355,7 +386,7 @@ Query a specific run:
 mariadb -h"$MARIADB_HOST" -uroot -p"$MARIADB_ROOT_PASSWORD" unifibregps_20260330143015 -e "SELECT COUNT(*) FROM tickets;"
 ```
 
-## Step 17: Plan retention for old databases
+## Step 19: Plan retention for old databases
 
 Because each run creates a new database, storage will grow over time.
 
@@ -371,7 +402,7 @@ Typical options:
 - keep the last 30 databases
 - keep all databases for a fixed compliance period
 
-## Step 18: Backup considerations
+## Step 20: Backup considerations
 
 At minimum, back up:
 
@@ -380,7 +411,7 @@ At minimum, back up:
 - the MariaDB data volume
 - any timestamped databases that must be retained long-term
 
-## Step 19: Updating the deployment
+## Step 21: Updating the deployment
 
 When you change the importer code:
 
