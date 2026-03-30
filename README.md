@@ -42,6 +42,8 @@ MARIADB_ROOT_PASSWORD=...
 MARIADB_PASSWORD=...
 MARIADB_HOST=host.docker.internal
 MARIADB_DATABASE_PREFIX=unifibregps
+JSON_SOURCE_DIR=/home/ora/depot/gps
+JSON_FILE=/json-source/PT5_bdf_tickets_20260308_20260308020002.json
 ```
 
 4. Make the runner executable:
@@ -85,7 +87,7 @@ If you prefer to keep cron simpler, use the wrapper script:
 
 ## Notes
 
-- The importer container reads the JSON file from the project directory mounted as `/work`.
+- The importer container reads the project from `/work` and the source JSON directory from `JSON_SOURCE_DIR` mounted as `/json-source`.
 - `JSON_FILE` in `.env` must point to the file path as seen inside the container.
 - `MARIADB_HOST` should point to the MariaDB server reachable from the importer container. On Ubuntu with MariaDB on the same host, `host.docker.internal` works through Docker's `host-gateway` mapping.
 - The importer uses root-level MariaDB credentials to create a new database and then grants the app user access to it.
