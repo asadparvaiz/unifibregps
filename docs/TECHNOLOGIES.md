@@ -47,11 +47,11 @@ Why:
 
 ## Docker Compose
 
-Used to orchestrate the importer and the database together.
+Used to run the importer container with the project directory mounted and host connectivity configured.
 
 Why:
-- Simple multi-container setup.
-- Suitable for a small operational footprint.
+- Simple containerized runtime for the importer.
+- Avoids installing Python dependencies on the server.
 - Works well with both manual runs and cron-driven runs.
 
 ## Bash

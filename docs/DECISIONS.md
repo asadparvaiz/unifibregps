@@ -57,16 +57,18 @@ Consequence:
 ## 5. Use Docker Compose
 
 Decision:
-- Package both MariaDB and the importer with Docker Compose.
+- Package the importer with Docker Compose and connect it to the host MariaDB server.
 
 Reason:
 - Ubuntu deployment becomes straightforward.
 - Python and driver dependencies stay inside the container.
-- Cron only needs Docker access, not Python package management.
+- The server already has MariaDB installed outside Docker.
+- Cron only needs Docker access for the importer, not Python package management.
 
 Consequence:
-- Docker is a required runtime dependency.
-- Operational consistency is much better than host-native scripting.
+- Docker is only required for the importer runtime.
+- MariaDB lifecycle is managed separately by the host.
+- Operational consistency remains better than host-native Python scripting.
 
 ## 6. Use a host-side shell wrapper for cron
 

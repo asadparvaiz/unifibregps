@@ -2,7 +2,7 @@
 
 ## Goal
 
-This document explains how to deploy, run, schedule, and troubleshoot the importer on Ubuntu.
+This document explains how to deploy, run, schedule, and troubleshoot the importer on Ubuntu when MariaDB is installed directly on the host.
 
 ## Prerequisites
 
@@ -42,9 +42,10 @@ cp .env.example .env
 Edit `.env` and set at least:
 
 ```dotenv
+MARIADB_HOST=host.docker.internal
+MARIADB_ROOT_USER=root
 MARIADB_ROOT_PASSWORD=replace_with_strong_root_password
 MARIADB_PASSWORD=replace_with_strong_app_password
-MARIADB_BOOTSTRAP_DATABASE=unifibregps_bootstrap
 MARIADB_DATABASE_PREFIX=unifibregps
 MARIADB_USER=unifibre
 JSON_FILE=/work/PT5_bdf_tickets_20260308_20260308020002.json
@@ -65,7 +66,7 @@ docker compose build importer
 ### 5. Verify data loaded
 
 ```bash
-docker compose exec mariadb mariadb -uroot -p"$MARIADB_ROOT_PASSWORD" -e "SHOW DATABASES LIKE 'unifibregps_%';"
+mariadb -h"$MARIADB_HOST" -uroot -p"$MARIADB_ROOT_PASSWORD" -e "SHOW DATABASES LIKE 'unifibregps_%';"
 ```
 
 ## Regular execution
@@ -78,8 +79,8 @@ The standard operational command is:
 
 What it does:
 
-1. starts MariaDB if needed
-2. runs the importer container once
+1. runs the importer container once
+2. connects to the host MariaDB server
 3. creates a new timestamped database
 4. exits with the importer status code
 
@@ -119,12 +120,6 @@ grep -i "error" /var/log/unifibregps-import.log
 
 ## Common commands
 
-### Start MariaDB only
-
-```bash
-docker compose up -d mariadb
-```
-
 ### Run importer manually
 
 ```bash
@@ -137,10 +132,10 @@ docker compose run --rm importer
 docker compose ps
 ```
 
-### View MariaDB logs
+### View host MariaDB status
 
 ```bash
-docker compose logs mariadb
+systemctl status mariadb
 ```
 
 ### View importer logs from a manual run
@@ -152,19 +147,19 @@ docker compose run --rm importer
 ### Open a MariaDB shell
 
 ```bash
-docker compose exec mariadb mariadb -uunifibre -p
+mariadb -h"$MARIADB_HOST" -uroot -p"$MARIADB_ROOT_PASSWORD"
 ```
 
 ### List generated import databases
 
 ```bash
-docker compose exec mariadb mariadb -uroot -p"$MARIADB_ROOT_PASSWORD" -e "SHOW DATABASES LIKE 'unifibregps_%';"
+mariadb -h"$MARIADB_HOST" -uroot -p"$MARIADB_ROOT_PASSWORD" -e "SHOW DATABASES LIKE 'unifibregps_%';"
 ```
 
 ### Query a specific run database
 
 ```bash
-docker compose exec mariadb mariadb -uroot -p"$MARIADB_ROOT_PASSWORD" unifibregps_20260330140500 -e "SELECT COUNT(*) FROM tickets;"
+mariadb -h"$MARIADB_HOST" -uroot -p"$MARIADB_ROOT_PASSWORD" unifibregps_20260330140500 -e "SELECT COUNT(*) FROM tickets;"
 ```
 
 ## Troubleshooting
@@ -204,14 +199,14 @@ Fix:
 ### Problem: MariaDB connection retries then fails
 
 Meaning:
-- database container did not start cleanly
+- host MariaDB is not reachable from the importer container
 - credentials are wrong
-- bootstrap database is invalid
+- bind address or firewall settings prevent access
 
 Checks:
 
 ```bash
-docker compose logs mariadb
+systemctl status mariadb
 ```
 
 ```bash
@@ -220,8 +215,9 @@ docker compose config
 
 Fix:
 - confirm `.env` values
-- confirm the MariaDB container is healthy
-- remove and recreate the database container only if you intend to reset the database
+- confirm the host MariaDB service is running
+- confirm MariaDB listens on an address reachable from Docker
+- confirm `MARIADB_HOST` is correct for the container's network path
 
 ### Problem: import is slower than expected
 
@@ -258,7 +254,7 @@ Fix options:
 
 ## Backup considerations
 
-The MariaDB data is stored in the Docker volume `mariadb_data`. For production usage, decide how backups will be handled before relying on the database as the only source of truth.
+The MariaDB data is stored by the host MariaDB installation. For production usage, decide how backups will be handled before relying on the database as the only source of truth.
 
 At minimum, back up:
 

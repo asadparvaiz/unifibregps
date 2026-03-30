@@ -9,29 +9,28 @@ This project imports a large JSON export of ticket records into a MariaDB databa
 The system has two runtime components:
 
 1. `mariadb`
-   - Persistent database container.
+   - MariaDB server installed on the Ubuntu host.
    - Stores imported records and indexes for lookup.
 
 2. `importer`
    - Ephemeral Python container.
    - Reads the JSON file from the mounted project directory.
+   - Connects to the host MariaDB instance over TCP.
    - Streams records one by one.
    - Inserts them into MariaDB in batches.
 
 ## Data flow
 
 1. Cron or an operator runs `scripts/run_import.sh`.
-2. The script starts MariaDB if it is not already running.
-3. Docker Compose launches the importer container.
-4. The importer reads `.env` configuration.
-5. The importer opens the JSON file from `/work/...json`.
-6. `ijson` parses the top-level array incrementally.
-7. Each record is normalized into relational rows:
+2. Docker Compose launches the importer container.
+3. The importer reads `.env` configuration.
+4. The importer opens the JSON file from `/work/...json`.
+5. `ijson` parses the top-level array incrementally.
+6. Each record is normalized into relational rows:
    - one row in `tickets` for scalar fields
    - zero or more rows in child history tables for nested arrays
-8. The importer creates a new database named `unifibregps_yyyymmddhhmmss`.
-9. Records are inserted into `tickets` and the child tables in batches inside that database.
-10. MariaDB persists the data in a named Docker volume.
+7. The importer creates a new database named `unifibregps_yyyymmddhhmmss`.
+8. Records are inserted into `tickets` and the child tables in batches inside that database.
 
 ## Runtime boundaries
 
@@ -39,6 +38,7 @@ The system has two runtime components:
 
 - Holds the source JSON file.
 - Holds `.env`, scripts, and Docker configuration.
+- Runs MariaDB directly on the server.
 - Triggers scheduled execution with cron.
 
 ### Importer container
@@ -49,8 +49,10 @@ The system has two runtime components:
 
 ### MariaDB container
 
-- Persists database files in `mariadb_data`.
-- Exposes port `3306` by default.
+### Host MariaDB
+
+- Runs outside Docker on the Ubuntu server.
+- Listens on the configured MariaDB port.
 - Stores the imported relational tables for each run-specific database.
 
 ## Storage model
@@ -97,11 +99,11 @@ The project is built for scheduled batch execution, not as a long-running servic
                                              | importer container   |
                                              | Python + ijson       |
                                              +----------------------+
-                                                      |
-                                  reads /work/*.json  | inserts batches
-                                                      v
-                                             +----------------------+
-                                             | MariaDB container    |
-                                             | tickets + child tbls |
-                                             +----------------------+
+                                               |               |
+                                  reads /work/*.json          | inserts batches
+                                               |               v
+                                               |     +----------------------+
+                                               |     | Host MariaDB         |
+                                               |     | tickets + child tbls |
+                                               |     +----------------------+
 ```

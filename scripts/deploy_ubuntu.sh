@@ -12,9 +12,9 @@ Usage:
 Options:
   --root-password <value>         Required. MariaDB root password.
   --app-password <value>          Required. MariaDB application user password.
+  --db-host <value>               Default: host.docker.internal
   --app-user <value>              Default: unifibre
   --db-prefix <value>             Default: unifibregps
-  --bootstrap-db <value>          Default: unifibregps_bootstrap
   --json-file <value>             Container path. Default: /work/PT5_bdf_tickets_20260308_20260308020002.json
   --batch-size <value>            Default: 500
   --mariadb-port <value>          Default: 3306
@@ -56,9 +56,9 @@ upsert_env() {
 
 ROOT_PASSWORD=""
 APP_PASSWORD=""
+DB_HOST="host.docker.internal"
 APP_USER="unifibre"
 DB_PREFIX="unifibregps"
-BOOTSTRAP_DB="unifibregps_bootstrap"
 JSON_FILE="/work/PT5_bdf_tickets_20260308_20260308020002.json"
 BATCH_SIZE="500"
 MARIADB_PORT="3306"
@@ -76,16 +76,16 @@ while [[ $# -gt 0 ]]; do
       APP_PASSWORD="${2:-}"
       shift 2
       ;;
+    --db-host)
+      DB_HOST="${2:-}"
+      shift 2
+      ;;
     --app-user)
       APP_USER="${2:-}"
       shift 2
       ;;
     --db-prefix)
       DB_PREFIX="${2:-}"
-      shift 2
-      ;;
-    --bootstrap-db)
-      BOOTSTRAP_DB="${2:-}"
       shift 2
       ;;
     --json-file)
@@ -161,7 +161,8 @@ if [[ ! -f ".env" ]]; then
 fi
 
 upsert_env "MARIADB_ROOT_PASSWORD" "$ROOT_PASSWORD"
-upsert_env "MARIADB_BOOTSTRAP_DATABASE" "$BOOTSTRAP_DB"
+upsert_env "MARIADB_HOST" "$DB_HOST"
+upsert_env "MARIADB_ROOT_USER" "root"
 upsert_env "MARIADB_DATABASE_PREFIX" "$DB_PREFIX"
 upsert_env "MARIADB_USER" "$APP_USER"
 upsert_env "MARIADB_PASSWORD" "$APP_PASSWORD"
@@ -177,7 +178,6 @@ docker compose config >/dev/null
 docker compose build importer
 
 if [[ "$SKIP_START" != "1" ]]; then
-  docker compose up -d mariadb
   ./scripts/run_import.sh
 fi
 
@@ -188,10 +188,10 @@ Deployment bootstrap completed.
 
 Project directory: $PROJECT_DIR
 JSON file: $JSON_FILE
+Database host: $DB_HOST
 Database prefix: $DB_PREFIX
-Bootstrap database: $BOOTSTRAP_DB
 
 Next useful commands:
-  docker compose exec mariadb mariadb -uroot -p"\$MARIADB_ROOT_PASSWORD" -e "SHOW DATABASES LIKE '${DB_PREFIX}_%';"
+  mariadb -h "$DB_HOST" -uroot -p"\$MARIADB_ROOT_PASSWORD" -e "SHOW DATABASES LIKE '${DB_PREFIX}_%';"
   tail -n 100 /var/log/unifibregps-import.log
 EOF

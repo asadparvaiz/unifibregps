@@ -7,7 +7,7 @@
 - `scripts/run_import.sh`
   - Host-side entrypoint for manual or cron execution.
 - `docker-compose.yml`
-  - Defines the database and importer containers.
+  - Defines the importer container.
 - `Dockerfile`
   - Builds the importer image.
 - `.env`
@@ -19,7 +19,7 @@ The importer in `app/import_json.py` follows this sequence:
 
 1. Load runtime settings from environment variables.
 2. Validate that the JSON file exists.
-3. Connect to MariaDB with retry logic using root-level credentials.
+3. Connect to the host MariaDB instance with retry logic using root-level credentials.
 4. Create a fresh database using `MARIADB_DATABASE_PREFIX` plus the current timestamp.
 5. Grant the configured application user access to that database.
 6. Create the destination tables if they do not exist.
@@ -58,7 +58,7 @@ Builds a structured ticket row from one JSON record:
 
 ### `connect_with_retry`
 
-Retries the MariaDB connection several times. This handles the normal startup delay when the database container has just been started by Docker Compose.
+Retries the MariaDB connection several times. This handles cases where the host MariaDB service is reachable but not ready yet.
 
 ### `build_database_name`
 
@@ -128,15 +128,16 @@ The log level is controlled by `LOG_LEVEL`.
 
 ### MariaDB service
 
-- long-lived
-- restart policy `unless-stopped`
-- stores data in `mariadb_data`
+- runs on the Ubuntu host outside Docker
+- must be reachable from the importer container using `MARIADB_HOST`
+- stores the run-specific databases created by the importer
 
 ### Importer service
 
 - one-shot task container
 - reads env from `.env`
 - mounts the project directory read-only
+- connects to the host MariaDB instance over TCP
 - exits after import completes
 
 ## Cron behavior

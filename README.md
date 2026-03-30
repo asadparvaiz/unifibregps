@@ -1,6 +1,6 @@
 # Unifibre GPS JSON Importer
 
-This project imports the JSON file in this folder into a new MariaDB database using a streaming Python importer. It is packaged with Docker and designed to be run repeatedly from Ubuntu cron without loading the whole file into memory. Each run creates a fresh database named `unifibregps_yyyymmddhhmmss`.
+This project imports the JSON file in this folder into a new MariaDB database using a streaming Python importer. The importer runs in Docker and connects to a MariaDB server already installed on the Ubuntu host. Each run creates a fresh database named `unifibregps_yyyymmddhhmmss`.
 
 ## What it does
 
@@ -14,7 +14,7 @@ This project imports the JSON file in this folder into a new MariaDB database us
 ## Files
 
 - `app/import_json.py`: streaming importer
-- `docker-compose.yml`: MariaDB plus one-shot importer service
+- `docker-compose.yml`: one-shot importer service
 - `.env.example`: environment template for database credentials and runtime settings
 - `scripts/run_import.sh`: wrapper that is suitable for cron
 - `scripts/deploy_ubuntu.sh`: Ubuntu bootstrap script for deployment
@@ -40,6 +40,7 @@ cp .env.example .env
 ```dotenv
 MARIADB_ROOT_PASSWORD=...
 MARIADB_PASSWORD=...
+MARIADB_HOST=host.docker.internal
 MARIADB_DATABASE_PREFIX=unifibregps
 ```
 
@@ -65,7 +66,7 @@ docker compose build importer
 ## Query the imported data
 
 ```bash
-docker compose exec mariadb mariadb -uroot -p"$MARIADB_ROOT_PASSWORD" -e "SHOW DATABASES LIKE 'unifibregps_%';"
+mariadb -h"$MARIADB_HOST" -uroot -p"$MARIADB_ROOT_PASSWORD" -e "SHOW DATABASES LIKE 'unifibregps_%';"
 ```
 
 ## Cron example
@@ -73,7 +74,7 @@ docker compose exec mariadb mariadb -uroot -p"$MARIADB_ROOT_PASSWORD" -e "SHOW D
 This example runs every day at 02:30 on Ubuntu:
 
 ```cron
-30 2 * * * cd /path/to/unifibregps && /usr/bin/docker compose up -d mariadb && /usr/bin/docker compose run --rm importer >> /var/log/unifibregps-import.log 2>&1
+30 2 * * * cd /path/to/unifibregps && /usr/bin/docker compose run --rm importer >> /var/log/unifibregps-import.log 2>&1
 ```
 
 If you prefer to keep cron simpler, use the wrapper script:
@@ -86,6 +87,7 @@ If you prefer to keep cron simpler, use the wrapper script:
 
 - The importer container reads the JSON file from the project directory mounted as `/work`.
 - `JSON_FILE` in `.env` must point to the file path as seen inside the container.
+- `MARIADB_HOST` should point to the MariaDB server reachable from the importer container. On Ubuntu with MariaDB on the same host, `host.docker.internal` works through Docker's `host-gateway` mapping.
 - The importer uses root-level MariaDB credentials to create a new database and then grants the app user access to it.
 - The importer creates a new database on every run using `MARIADB_DATABASE_PREFIX` plus the current timestamp.
 - The current schema uses a relational model: `tickets`, `ticket_phase_history`, `ticket_demande_history`, and `ticket_propositions`.

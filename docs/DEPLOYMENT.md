@@ -6,7 +6,7 @@ This document provides the complete deployment procedure for running the Unifibr
 
 The deployment result is:
 
-- MariaDB running in Docker
+- MariaDB running on the Ubuntu host
 - the importer packaged in Docker
 - `.env` configured with credentials
 - the JSON file mounted into the importer container
@@ -58,7 +58,17 @@ If you want the script to prepare the environment but not start services yet:
 ./scripts/deploy_ubuntu.sh --root-password 'strong_root_password' --app-password 'strong_app_password' --skip-start
 ```
 
-## Step 1: Install Docker
+## Step 1: Confirm MariaDB is installed on the host
+
+Check:
+
+```bash
+systemctl status mariadb
+```
+
+If MariaDB is not installed yet, install and configure it first. The importer expects an existing MariaDB server and credentials with permission to create databases and grant access.
+
+## Step 2: Install Docker
 
 Update apt metadata:
 
@@ -86,7 +96,7 @@ docker --version
 docker compose version
 ```
 
-## Step 2: Allow your user to run Docker
+## Step 3: Allow your user to run Docker
 
 Add your user to the `docker` group:
 
@@ -102,7 +112,7 @@ docker ps
 
 If this still fails, continue using `sudo` for Docker commands until group membership is active.
 
-## Step 3: Create the deployment directory
+## Step 4: Create the deployment directory
 
 Choose a stable path. Example:
 
@@ -117,7 +127,7 @@ Move into it:
 cd /opt/unifibregps
 ```
 
-## Step 4: Copy the project files
+## Step 5: Copy the project files
 
 Copy the full project contents into `/opt/unifibregps`.
 
@@ -137,7 +147,7 @@ Verify:
 ls -la
 ```
 
-## Step 5: Confirm the JSON file is present
+## Step 6: Confirm the JSON file is present
 
 The source file must exist in the project directory because the container mounts the project as `/work`.
 
@@ -149,7 +159,7 @@ ls -lh *.json
 
 If the filename is different from the default, you must update `.env` later.
 
-## Step 6: Create the runtime environment file
+## Step 7: Create the runtime environment file
 
 Copy the template:
 
@@ -166,8 +176,9 @@ nano .env
 Set the values explicitly:
 
 ```dotenv
+MARIADB_HOST=host.docker.internal
+MARIADB_ROOT_USER=root
 MARIADB_ROOT_PASSWORD=replace_with_strong_root_password
-MARIADB_BOOTSTRAP_DATABASE=unifibregps_bootstrap
 MARIADB_DATABASE_PREFIX=unifibregps
 MARIADB_USER=unifibre
 MARIADB_PASSWORD=replace_with_strong_app_password
@@ -180,12 +191,13 @@ LOG_LEVEL=INFO
 Notes:
 
 - `MARIADB_ROOT_PASSWORD` is used by the importer to create a new database on each run.
+- `MARIADB_HOST` must point to the host MariaDB server as seen from inside the container.
 - `MARIADB_DATABASE_PREFIX` controls the database naming prefix.
 - `JSON_FILE` must use the container path `/work/...`, not the host absolute path.
 - `BATCH_SIZE` can be increased later if the server has good resources.
 - the bootstrap script can write this file for you automatically
 
-## Step 7: Protect the environment file
+## Step 8: Protect the environment file
 
 Restrict permissions:
 
@@ -199,7 +211,7 @@ Verify:
 ls -l .env
 ```
 
-## Step 8: Make the runner executable
+## Step 9: Make the runner executable
 
 ```bash
 chmod +x scripts/run_import.sh
@@ -211,7 +223,7 @@ Verify:
 ls -l scripts/run_import.sh
 ```
 
-## Step 9: Validate the Docker Compose configuration
+## Step 10: Validate the Docker Compose configuration
 
 Run:
 
@@ -221,7 +233,7 @@ docker compose config
 
 This should render the merged configuration without errors.
 
-## Step 10: Build the importer image
+## Step 11: Build the importer image
 
 Run:
 
@@ -230,28 +242,6 @@ docker compose build importer
 ```
 
 This installs Python dependencies and creates the importer image.
-
-## Step 11: Start MariaDB
-
-Run:
-
-```bash
-docker compose up -d mariadb
-```
-
-Check status:
-
-```bash
-docker compose ps
-```
-
-Check logs if needed:
-
-```bash
-docker compose logs mariadb
-```
-
-Wait until the service is healthy.
 
 ## Step 12: Run the first import
 
@@ -263,8 +253,8 @@ Run:
 
 What should happen:
 
-1. MariaDB starts if needed
-2. the importer container runs once
+1. the importer container runs once
+2. it connects to the host MariaDB instance
 3. a new database named like `unifibregps_20260330143015` is created
 4. `tickets` and the child history tables are created in that database
 5. the JSON file is imported in batches
@@ -274,19 +264,19 @@ What should happen:
 List the created databases:
 
 ```bash
-docker compose exec mariadb mariadb -uroot -p"$MARIADB_ROOT_PASSWORD" -e "SHOW DATABASES LIKE 'unifibregps_%';"
+mariadb -h"$MARIADB_HOST" -uroot -p"$MARIADB_ROOT_PASSWORD" -e "SHOW DATABASES LIKE 'unifibregps_%';"
 ```
 
 Pick the newest database and count rows:
 
 ```bash
-docker compose exec mariadb mariadb -uroot -p"$MARIADB_ROOT_PASSWORD" unifibregps_20260330143015 -e "SELECT COUNT(*) AS rows_loaded FROM tickets;"
+mariadb -h"$MARIADB_HOST" -uroot -p"$MARIADB_ROOT_PASSWORD" unifibregps_20260330143015 -e "SELECT COUNT(*) AS rows_loaded FROM tickets;"
 ```
 
 Inspect a few sample records:
 
 ```bash
-docker compose exec mariadb mariadb -uroot -p"$MARIADB_ROOT_PASSWORD" unifibregps_20260330143015 -e "SELECT id_ticket, ref_demande, statut FROM tickets LIMIT 10;"
+mariadb -h"$MARIADB_HOST" -uroot -p"$MARIADB_ROOT_PASSWORD" unifibregps_20260330143015 -e "SELECT id_ticket, ref_demande, statut FROM tickets LIMIT 10;"
 ```
 
 ## Step 14: Configure scheduled execution with cron
@@ -333,12 +323,6 @@ cd /opt/unifibregps && /opt/unifibregps/scripts/run_import.sh
 
 Useful commands:
 
-Start MariaDB:
-
-```bash
-docker compose up -d mariadb
-```
-
 Run importer manually:
 
 ```bash
@@ -354,13 +338,13 @@ docker compose ps
 List generated databases:
 
 ```bash
-docker compose exec mariadb mariadb -uroot -p"$MARIADB_ROOT_PASSWORD" -e "SHOW DATABASES LIKE 'unifibregps_%';"
+mariadb -h"$MARIADB_HOST" -uroot -p"$MARIADB_ROOT_PASSWORD" -e "SHOW DATABASES LIKE 'unifibregps_%';"
 ```
 
 Query a specific run:
 
 ```bash
-docker compose exec mariadb mariadb -uroot -p"$MARIADB_ROOT_PASSWORD" unifibregps_20260330143015 -e "SELECT COUNT(*) FROM tickets;"
+mariadb -h"$MARIADB_HOST" -uroot -p"$MARIADB_ROOT_PASSWORD" unifibregps_20260330143015 -e "SELECT COUNT(*) FROM tickets;"
 ```
 
 ## Step 17: Plan retention for old databases
@@ -462,8 +446,8 @@ grep '^JSON_FILE=' .env
 Check:
 
 ```bash
-docker compose logs mariadb
-docker compose ps
+systemctl status mariadb
+docker compose config
 ```
 
 ### Import succeeded but you do not know the new database name
@@ -471,7 +455,7 @@ docker compose ps
 Run:
 
 ```bash
-docker compose exec mariadb mariadb -uroot -p"$MARIADB_ROOT_PASSWORD" -e "SHOW DATABASES LIKE 'unifibregps_%';"
+mariadb -h"$MARIADB_HOST" -uroot -p"$MARIADB_ROOT_PASSWORD" -e "SHOW DATABASES LIKE 'unifibregps_%';"
 ```
 
 ## Completion checklist

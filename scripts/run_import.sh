@@ -6,5 +6,4 @@ PROJECT_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
 
 cd "${PROJECT_DIR}"
 
-docker compose up -d mariadb
 docker compose run --rm importer

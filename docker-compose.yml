@@ -1,41 +1,16 @@
 services:
-  mariadb:
-    image: mariadb:11.4
-    container_name: unifibregps-mariadb
-    restart: unless-stopped
-    environment:
-      MARIADB_ROOT_PASSWORD: ${MARIADB_ROOT_PASSWORD}
-      MARIADB_DATABASE: ${MARIADB_BOOTSTRAP_DATABASE}
-      MARIADB_USER: ${MARIADB_USER}
-      MARIADB_PASSWORD: ${MARIADB_PASSWORD}
-    ports:
-      - "${MARIADB_PORT:-3306}:3306"
-    volumes:
-      - mariadb_data:/var/lib/mysql
-    healthcheck:
-      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
-      interval: 10s
-      timeout: 5s
-      retries: 12
-
   importer:
     build:
       context: .
     image: unifibregps-importer:latest
-    depends_on:
-      mariadb:
-        condition: service_healthy
     env_file:
       - .env
     environment:
-      MARIADB_HOST: mariadb
-      MARIADB_PORT: 3306
       MARIADB_ROOT_USER: root
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     volumes:
       - ./:/work:ro
     working_dir: /work
     command: ["python", "/app/app/import_json.py"]
     restart: "no"
-
-volumes:
-  mariadb_data:
