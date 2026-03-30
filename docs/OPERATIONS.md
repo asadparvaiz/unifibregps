@@ -48,7 +48,12 @@ MARIADB_ROOT_PASSWORD=replace_with_strong_root_password
 MARIADB_PASSWORD=replace_with_strong_app_password
 MARIADB_DATABASE_PREFIX=unifibregps
 MARIADB_USER=unifibre
-JSON_FILE=/work/PT5_bdf_tickets_20260308_20260308020002.json
+JSON_SOURCE_DIR=/home/ora/depot/gps
+JSON_INPUT_DIR=/json-source
+JSON_ARCHIVE_DIR=/json-source/archive
+JSON_FILE_PATTERN=*.json
+FILE_STABLE_SECONDS=60
+FILE_STABILITY_CHECK_INTERVAL=15
 ```
 
 ### 3. Build the importer image
@@ -187,14 +192,17 @@ Fix:
 ### Problem: importer says JSON file not found
 
 Meaning:
-- `JSON_FILE` in `.env` does not match the path inside the container.
+- `JSON_SOURCE_DIR` is wrong, the source directory is not mounted, or the drop folder does not contain a ready `.json` file.
 
 Expected pattern:
-- `/work/<filename>.json`
+- host path in `JSON_SOURCE_DIR`
+- container path `/json-source`
 
 Fix:
-- verify the file exists in the project directory
-- verify `JSON_FILE` points to the mounted container path, not the host absolute path
+- verify the file exists in the host drop directory
+- verify `JSON_SOURCE_DIR` points to that host directory
+- verify the importer sees it under `/json-source`
+- verify the file is older than the stability window and is not still being written
 
 ### Problem: MariaDB connection retries then fails
 

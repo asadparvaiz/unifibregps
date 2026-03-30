@@ -183,7 +183,12 @@ MARIADB_DATABASE_PREFIX=unifibregps
 MARIADB_USER=unifibre
 MARIADB_PASSWORD=replace_with_strong_app_password
 MARIADB_PORT=3306
-JSON_FILE=/work/PT5_bdf_tickets_20260308_20260308020002.json
+JSON_SOURCE_DIR=/home/ora/depot/gps
+JSON_INPUT_DIR=/json-source
+JSON_ARCHIVE_DIR=/json-source/archive
+JSON_FILE_PATTERN=*.json
+FILE_STABLE_SECONDS=60
+FILE_STABILITY_CHECK_INTERVAL=15
 BATCH_SIZE=500
 LOG_LEVEL=INFO
 ```
@@ -193,7 +198,10 @@ Notes:
 - `MARIADB_ROOT_PASSWORD` is used by the importer to create a new database on each run.
 - `MARIADB_HOST` must point to the host MariaDB server as seen from inside the container.
 - `MARIADB_DATABASE_PREFIX` controls the database naming prefix.
-- `JSON_FILE` must use the container path `/work/...`, not the host absolute path.
+- `JSON_SOURCE_DIR` must point to the host folder where SFTP drops the JSON files.
+- `JSON_INPUT_DIR` is the corresponding in-container path used by the importer.
+- `JSON_ARCHIVE_DIR` is where successfully processed files are zipped and moved.
+- `FILE_STABLE_SECONDS` and `FILE_STABILITY_CHECK_INTERVAL` control when a newly delivered file is treated as complete.
 - `BATCH_SIZE` can be increased later if the server has good resources.
 - the bootstrap script can write this file for you automatically
 
@@ -436,10 +444,10 @@ Check:
 
 ```bash
 ls -lh *.json
-grep '^JSON_FILE=' .env
+grep '^JSON_SOURCE_DIR=' .env
 ```
 
-`JSON_FILE` must point to `/work/<filename>.json`.
+`JSON_SOURCE_DIR` must point to the host folder containing the incoming JSON files.
 
 ### MariaDB starts but importer cannot connect
 

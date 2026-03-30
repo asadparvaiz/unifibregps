@@ -9,7 +9,7 @@ services:
       - "host.docker.internal:host-gateway"
     volumes:
       - ./:/work:ro
-      - ${JSON_SOURCE_DIR}:/json-source:ro
+      - ${JSON_SOURCE_DIR:?set JSON_SOURCE_DIR in .env}:/json-source
     working_dir: /work
     command: ["python", "/app/app/import_json.py"]
     restart: "no"

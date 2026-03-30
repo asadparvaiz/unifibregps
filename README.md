@@ -7,9 +7,11 @@ This project imports the JSON file in this folder into a new MariaDB database us
 - Streams the top-level JSON array with `ijson`.
 - Imports the top-level ticket fields into SQL columns in a relational table.
 - Imports nested arrays into separate child tables instead of storing raw JSON.
+- Watches the JSON drop folder for ready files and skips files that are still changing.
 - Creates a fresh destination database on each run using a timestamp suffix.
 - Creates the destination table automatically inside that database.
 - Preserves ticket histories in dedicated SQL tables.
+- Zips successfully imported JSON files and moves them into an archive folder.
 
 ## Files
 
@@ -43,7 +45,11 @@ MARIADB_PASSWORD=...
 MARIADB_HOST=host.docker.internal
 MARIADB_DATABASE_PREFIX=unifibregps
 JSON_SOURCE_DIR=/home/ora/depot/gps
-JSON_FILE=/json-source/PT5_bdf_tickets_20260308_20260308020002.json
+JSON_INPUT_DIR=/json-source
+JSON_ARCHIVE_DIR=/json-source/archive
+JSON_FILE_PATTERN=*.json
+FILE_STABLE_SECONDS=60
+FILE_STABILITY_CHECK_INTERVAL=15
 ```
 
 4. Make the runner executable:
@@ -88,7 +94,9 @@ If you prefer to keep cron simpler, use the wrapper script:
 ## Notes
 
 - The importer container reads the project from `/work` and the source JSON directory from `JSON_SOURCE_DIR` mounted as `/json-source`.
-- `JSON_FILE` in `.env` must point to the file path as seen inside the container.
+- The importer scans `JSON_INPUT_DIR` for matching files from `JSON_FILE_PATTERN`.
+- `FILE_STABLE_SECONDS` and `FILE_STABILITY_CHECK_INTERVAL` control when a newly delivered SFTP file is considered safe to process.
+- After a successful import, the source file is zipped and moved into `JSON_ARCHIVE_DIR`.
 - `MARIADB_HOST` should point to the MariaDB server reachable from the importer container. On Ubuntu with MariaDB on the same host, `host.docker.internal` works through Docker's `host-gateway` mapping.
 - The importer uses root-level MariaDB credentials to create a new database and then grants the app user access to it.
 - The importer creates a new database on every run using `MARIADB_DATABASE_PREFIX` plus the current timestamp.

@@ -7,6 +7,7 @@ import time
 from datetime import datetime
 from pathlib import Path
 from typing import Iterator
+import zipfile
 
 import ijson
 import mysql.connector
@@ -65,6 +66,43 @@ def sql_quote(value: str) -> str:
 def stream_records(json_path: Path) -> Iterator[dict]:
     with json_path.open("rb") as handle:
         yield from ijson.items(handle, "item")
+
+
+def discover_json_files(source_dir: Path, pattern: str) -> list[Path]:
+    return sorted(path for path in source_dir.glob(pattern) if path.is_file())
+
+
+def is_file_ready(json_path: Path, stable_seconds: int, stability_check_interval: int) -> bool:
+    first_stat = json_path.stat()
+    first_age = time.time() - first_stat.st_mtime
+    if first_age < stable_seconds:
+        logger.info("Skipping %s because it is too recent (%ss old)", json_path.name, int(first_age))
+        return False
+
+    if stability_check_interval <= 0:
+        return True
+
+    time.sleep(stability_check_interval)
+    second_stat = json_path.stat()
+    second_age = time.time() - second_stat.st_mtime
+    if first_stat.st_size != second_stat.st_size or first_stat.st_mtime_ns != second_stat.st_mtime_ns:
+        logger.info("Skipping %s because its size or mtime changed during stability check", json_path.name)
+        return False
+    if second_age < stable_seconds:
+        logger.info("Skipping %s because it is still within the stability window", json_path.name)
+        return False
+    return True
+
+
+def archive_json_file(json_path: Path, archive_dir: Path) -> Path:
+    archive_dir.mkdir(parents=True, exist_ok=True)
+    archive_name = f"{json_path.stem}_{datetime.now().strftime('%Y%m%d%H%M%S')}.zip"
+    archive_path = archive_dir / archive_name
+    with zipfile.ZipFile(archive_path, "w", compression=zipfile.ZIP_DEFLATED) as archive_handle:
+        archive_handle.write(json_path, arcname=json_path.name)
+    json_path.unlink()
+    logger.info("Archived %s to %s", json_path.name, archive_path)
+    return archive_path
 
 
 def connect_with_retry(max_attempts: int = 20, sleep_seconds: int = 3):
@@ -407,21 +445,37 @@ def import_file(json_path: Path, batch_size: int) -> tuple[str, int]:
 
 
 def main() -> int:
-    json_path = Path(env("JSON_FILE"))
+    source_dir = Path(env("JSON_INPUT_DIR", "/json-source"))
+    archive_dir = Path(env("JSON_ARCHIVE_DIR", str(source_dir / "archive")))
+    file_pattern = env("JSON_FILE_PATTERN", "*.json")
     batch_size = int(env("BATCH_SIZE", "500"))
+    stable_seconds = int(env("FILE_STABLE_SECONDS", "60"))
+    stability_check_interval = int(env("FILE_STABILITY_CHECK_INTERVAL", "15"))
 
-    if not json_path.exists():
-        logger.error("JSON file not found: %s", json_path)
+    if not source_dir.exists():
+        logger.error("JSON input directory not found: %s", source_dir)
         return 1
 
-    try:
-        database_name, processed_records = import_file(json_path, batch_size)
-    except Exception:
-        logger.exception("Import failed")
-        return 1
+    ready_files = [
+        json_path
+        for json_path in discover_json_files(source_dir, file_pattern)
+        if is_file_ready(json_path, stable_seconds, stability_check_interval)
+    ]
+    if not ready_files:
+        logger.info("No ready JSON files found in %s", source_dir)
+        return 0
 
-    logger.info("Created database: %s", database_name)
-    logger.info("Rows inserted into tickets: %s", processed_records)
+    for json_path in ready_files:
+        try:
+            database_name, processed_records = import_file(json_path, batch_size)
+            archive_json_file(json_path, archive_dir)
+        except Exception:
+            logger.exception("Import failed for %s", json_path.name)
+            return 1
+
+        logger.info("Created database: %s", database_name)
+        logger.info("Rows inserted into tickets from %s: %s", json_path.name, processed_records)
+
     return 0
 
 
