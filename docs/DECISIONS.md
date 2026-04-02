@@ -30,7 +30,7 @@ Consequence:
 ## 3. Normalize nested arrays into child tables
 
 Decision:
-- Split `phase_history`, `demande_history`, and `proposition` into separate tables keyed by `ticket_id`.
+- Split `phase_history`, `demande_history`, and `proposition` into separate tables keyed by `(batch_id, record_index)`.
 
 Reason:
 - Nested arrays should remain queryable without embedding JSON blobs in the main row.
@@ -40,18 +40,18 @@ Consequence:
 - The schema is more relational and easier to understand.
 - Imports perform more inserts per source record.
 
-## 4. Create a new database on each run
+## 4. Load each file into a fresh staging database before promotion
 
 Decision:
-- Create a fresh database named `unifibregps_yyyymmddhhmmss` for every import execution.
+- Create a fresh staging database for every import execution, then promote the verified batch into a fixed production database.
 
 Reason:
-- This is a data import utility, so run isolation is more valuable than in-place updates.
-- It preserves historical snapshots of each import run.
-- It reduces the risk of one run mutating or contaminating prior imported data.
+- This is a data import utility, so run isolation is more valuable than writing directly into production.
+- It preserves a validation boundary before production receives data.
+- It reduces the risk of one failed run contaminating the production database.
 
 Consequence:
-- The MariaDB instance will accumulate databases over time.
+- The MariaDB instance will accumulate staging databases if they are retained.
 - Operational cleanup or retention policy may be needed later.
 
 ## 5. Use Docker Compose

@@ -2,7 +2,7 @@
 
 ## Purpose
 
-This project imports a large JSON export of ticket records into a MariaDB database in a memory-safe way. It is intended to run repeatedly on Ubuntu, typically from cron, without requiring manual setup for each run. Each execution creates a new timestamped database.
+This project imports a large JSON export of ticket records into MariaDB in a memory-safe way. It is intended to run repeatedly on Ubuntu, either manually or by watching an SFTP drop folder. Each file is loaded into a fresh staging database and then promoted into a fixed production database after verification.
 
 ## High-level design
 
@@ -24,13 +24,15 @@ The system has two runtime components:
 1. Cron or an operator runs `scripts/run_import.sh`.
 2. Docker Compose launches the importer container.
 3. The importer reads `.env` configuration.
-4. The importer opens the JSON file from `/work/...json`.
+4. The importer selects a ready JSON file from the input directory.
 5. `ijson` parses the top-level array incrementally.
 6. Each record is normalized into relational rows:
    - one row in `tickets` for scalar fields
    - zero or more rows in child history tables for nested arrays
-7. The importer creates a new database named `unifibregps_yyyymmddhhmmss`.
-8. Records are inserted into `tickets` and the child tables in batches inside that database.
+7. The importer creates a new staging database named from `MARIADB_STAGING_PREFIX`.
+8. Records are inserted into `import_batch`, `tickets`, and the child tables inside that staging database.
+9. The verified staging batch is promoted into `MARIADB_PROD_DATABASE`.
+10. The source file is archived after a successful promotion.
 
 ## Runtime boundaries
 
@@ -57,24 +59,25 @@ The system has two runtime components:
 
 ## Storage model
 
-Each import run creates a database named:
+Each import run creates a staging database named from `MARIADB_STAGING_PREFIX`.
 
-- `unifibregps_yyyymmddhhmmss`
+The fixed production database comes from `MARIADB_PROD_DATABASE`.
 
-Inside that database, the primary tables are:
+Inside both environments, the primary tables are:
 
+- `import_batch`
 - `tickets`
 - `ticket_phase_history`
 - `ticket_demande_history`
 - `ticket_propositions`
 
-The `tickets` table stores scalar source fields as SQL columns. Nested structures are split into dedicated child tables keyed by `ticket_id`.
+The `import_batch` table stores file-level audit metadata. The `tickets` table stores scalar source fields as SQL columns. Nested structures are split into dedicated child tables keyed by `(batch_id, record_index)`.
 
 This model preserves the source structure without keeping the original payload as JSON.
 
 ## Idempotency model
 
-Repeated runs are expected, but they do not reuse the same database. Isolation across runs is achieved by creating a fresh database each time.
+Repeated runs are expected. Isolation is achieved by loading each file into a fresh staging database, then promoting the verified rows into the fixed production database with a new `batch_id`.
 
 ## Operational model
 

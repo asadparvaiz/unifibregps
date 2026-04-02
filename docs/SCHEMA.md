@@ -4,19 +4,17 @@
 
 Each import run creates a new database using this pattern:
 
-- `unifibregps_yyyymmddhhmmss`
+- `unifibregps_staging_yyyymmddhhmmss`
 
-The prefix comes from `MARIADB_DATABASE_PREFIX`.
+The prefix comes from `MARIADB_STAGING_PREFIX`.
 
-Examples:
-
-- `unifibregps_20260330140500`
-- `unifibregps_20260331023000`
+The fixed production database name comes from `MARIADB_PROD_DATABASE`.
 
 ## Main table
 
-Inside each run-specific database, the importer writes to these tables:
+Inside the staging and production databases, the importer writes to these tables:
 
+- `import_batch`
 - `tickets`
 - `ticket_phase_history`
 - `ticket_demande_history`
@@ -26,7 +24,7 @@ Inside each run-specific database, the importer writes to these tables:
 
 The table is created automatically by the importer. The logical structure is:
 
-The main table is `tickets`. It contains the scalar top-level fields as SQL columns, including fields such as `id_ticket`, `ref_demande`, `statut`, `date_modif`, `date_creation_ticket`, `nom_client`, `nom_boutique`, `score`, and the other non-array source fields.
+The main data table is `tickets`. It contains the scalar top-level fields as SQL columns, including fields such as `id_ticket`, `ref_demande`, `statut`, `date_modif`, `date_creation_ticket`, `nom_client`, `nom_boutique`, `score`, and the other non-array source fields.
 
 The child tables are:
 
@@ -131,7 +129,9 @@ LIMIT 50;
 ```sql
 SELECT tph.sequence_no, tph.phase_date, tph.etape, tph.message, tph.utilisateur
 FROM tickets t
-JOIN ticket_phase_history tph ON tph.ticket_id = t.id
+JOIN ticket_phase_history tph
+  ON tph.batch_id = t.batch_id
+ AND tph.record_index = t.record_index
 WHERE t.id_ticket = '260341237443'
 ORDER BY tph.sequence_no;
 ```
@@ -141,7 +141,9 @@ ORDER BY tph.sequence_no;
 ```sql
 SELECT tdh.sequence_no, tdh.profil, tdh.utilisateur, tdh.statut
 FROM tickets t
-JOIN ticket_demande_history tdh ON tdh.ticket_id = t.id
+JOIN ticket_demande_history tdh
+  ON tdh.batch_id = t.batch_id
+ AND tdh.record_index = t.record_index
 WHERE t.id_ticket = '260341237443'
 ORDER BY tdh.sequence_no;
 ```
@@ -163,3 +165,10 @@ If usage patterns become clearer later, the schema can be extended with:
 - separate history tables for nested arrays
 - views for common reporting queries
 - retention tooling to drop old run databases
+The audit table is `import_batch`. It tracks:
+
+- source file name and path
+- SHA-256 of the source file
+- row counts
+- status
+- failure notes

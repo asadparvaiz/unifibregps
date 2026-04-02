@@ -2,7 +2,7 @@
 
 ## Goal
 
-This document explains how to deploy, run, schedule, and troubleshoot the importer on Ubuntu when MariaDB is installed directly on the host.
+This document explains how to deploy, run, watch, and troubleshoot the importer on Ubuntu when MariaDB is installed directly on the host.
 
 ## Prerequisites
 
@@ -46,7 +46,8 @@ MARIADB_HOST=host.docker.internal
 MARIADB_ROOT_USER=root
 MARIADB_ROOT_PASSWORD=replace_with_strong_root_password
 MARIADB_PASSWORD=replace_with_strong_app_password
-MARIADB_DATABASE_PREFIX=unifibregps
+MARIADB_STAGING_PREFIX=unifibregps_staging
+MARIADB_PROD_DATABASE=unifibregps_prod
 MARIADB_USER=unifibre
 JSON_SOURCE_DIR=/home/ora/depot/gps
 JSON_INPUT_DIR=/json-source
@@ -54,6 +55,7 @@ JSON_ARCHIVE_DIR=/json-source/archive
 JSON_FILE_PATTERN=*.json
 FILE_STABLE_SECONDS=60
 FILE_STABILITY_CHECK_INTERVAL=15
+KEEP_STAGING_DB=false
 ```
 
 ### 3. Build the importer image
@@ -71,7 +73,7 @@ docker compose build importer
 ### 5. Verify data loaded
 
 ```bash
-mariadb -h"$MARIADB_HOST" -uroot -p"$MARIADB_ROOT_PASSWORD" -e "SHOW DATABASES LIKE 'unifibregps_%';"
+mariadb -h"$MARIADB_HOST" -u"$MARIADB_ROOT_USER" -p"$MARIADB_ROOT_PASSWORD" -e "SHOW DATABASES LIKE 'unifibregps_%';"
 ```
 
 ## Regular execution
@@ -91,7 +93,7 @@ What it does:
 
 ## Event-driven execution
 
-If files arrive by SFTP and you want import to start automatically on file completion, use the provided inotify watcher service instead of cron.
+If files arrive by SFTP and you want import to start automatically on file completion, use the provided watcher service instead of cron.
 
 Install it:
 
@@ -101,12 +103,10 @@ Install it:
 
 The watcher:
 
-- runs `inotifywait`
-- watches `JSON_SOURCE_DIR`
-- triggers on `close_write` and `moved_to`
-- invokes `./scripts/run_import.sh`
-
-The importer still keeps its file stability checks as a second safety layer.
+- runs the importer in `--watch` mode
+- watches `JSON_SOURCE_DIR` using filesystem events
+- triggers on new-file events and waits for file stability before import
+- loads into staging, promotes to production, then archives the file
 
 ## Cron setup
 
@@ -185,19 +185,19 @@ docker compose run --rm importer
 ### Open a MariaDB shell
 
 ```bash
-mariadb -h"$MARIADB_HOST" -uroot -p"$MARIADB_ROOT_PASSWORD"
+mariadb -h"$MARIADB_HOST" -u"$MARIADB_ROOT_USER" -p"$MARIADB_ROOT_PASSWORD"
 ```
 
 ### List generated import databases
 
 ```bash
-mariadb -h"$MARIADB_HOST" -uroot -p"$MARIADB_ROOT_PASSWORD" -e "SHOW DATABASES LIKE 'unifibregps_%';"
+mariadb -h"$MARIADB_HOST" -u"$MARIADB_ROOT_USER" -p"$MARIADB_ROOT_PASSWORD" -e "SHOW DATABASES LIKE 'unifibregps_%';"
 ```
 
 ### Query a specific run database
 
 ```bash
-mariadb -h"$MARIADB_HOST" -uroot -p"$MARIADB_ROOT_PASSWORD" unifibregps_20260330140500 -e "SELECT COUNT(*) FROM tickets;"
+mariadb -h"$MARIADB_HOST" -u"$MARIADB_ROOT_USER" -p"$MARIADB_ROOT_PASSWORD" unifibregps_prod -e "SELECT COUNT(*) FROM import_batch;"
 ```
 
 ## Troubleshooting
@@ -241,7 +241,7 @@ Fix:
 
 Meaning:
 - the watcher service is not running
-- `inotify-tools` is not installed
+- the importer image was not rebuilt after the watch-mode dependency was added
 - `JSON_SOURCE_DIR` does not match the actual SFTP drop folder
 
 Checks:
@@ -255,7 +255,7 @@ sudo journalctl -u unifibregps-watch.service -n 100
 ```
 
 Fix:
-- install `inotify-tools`
+- rebuild the importer image
 - confirm `.env` has the correct `JSON_SOURCE_DIR`
 - restart the watcher service after config changes
 

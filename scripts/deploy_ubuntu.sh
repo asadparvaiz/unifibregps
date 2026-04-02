@@ -14,8 +14,10 @@ Options:
   --app-password <value>          Required. MariaDB application user password.
   --db-host <value>               Default: host.docker.internal
   --app-user <value>              Default: unifibre
-  --db-prefix <value>             Default: unifibregps
-  --json-file <value>             Container path. Default: /work/PT5_bdf_tickets_20260308_20260308020002.json
+  --staging-prefix <value>        Default: unifibregps_staging
+  --prod-db <value>               Default: unifibregps_prod
+  --json-source-dir <value>       Host path. Default: /home/ora/depot/gps
+  --json-pattern <value>          Default: *.json
   --batch-size <value>            Default: 500
   --mariadb-port <value>          Default: 3306
   --log-level <value>             Default: INFO
@@ -31,8 +33,8 @@ Examples:
   scripts/deploy_ubuntu.sh \
     --root-password 'strong_root_password' \
     --app-password 'strong_app_password' \
-    --json-file /work/my_export.json \
-    --db-prefix unifibregps
+    --json-source-dir /home/ora/depot/gps \
+    --staging-prefix unifibregps_staging
 EOF
 }
 
@@ -58,8 +60,10 @@ ROOT_PASSWORD=""
 APP_PASSWORD=""
 DB_HOST="host.docker.internal"
 APP_USER="unifibre"
-DB_PREFIX="unifibregps"
-JSON_FILE="/work/PT5_bdf_tickets_20260308_20260308020002.json"
+STAGING_PREFIX="unifibregps_staging"
+PROD_DB="unifibregps_prod"
+JSON_SOURCE_DIR="/home/ora/depot/gps"
+JSON_PATTERN="*.json"
 BATCH_SIZE="500"
 MARIADB_PORT="3306"
 LOG_LEVEL="INFO"
@@ -84,12 +88,20 @@ while [[ $# -gt 0 ]]; do
       APP_USER="${2:-}"
       shift 2
       ;;
-    --db-prefix)
-      DB_PREFIX="${2:-}"
+    --staging-prefix)
+      STAGING_PREFIX="${2:-}"
       shift 2
       ;;
-    --json-file)
-      JSON_FILE="${2:-}"
+    --prod-db)
+      PROD_DB="${2:-}"
+      shift 2
+      ;;
+    --json-source-dir)
+      JSON_SOURCE_DIR="${2:-}"
+      shift 2
+      ;;
+    --json-pattern)
+      JSON_PATTERN="${2:-}"
       shift 2
       ;;
     --batch-size)
@@ -137,9 +149,9 @@ if [[ ! -f ".env.example" ]]; then
   exit 1
 fi
 
-if [[ ! -f "$PROJECT_DIR/${JSON_FILE#/work/}" && "$JSON_FILE" == /work/* ]]; then
-  echo "Warning: JSON file not found at expected host path: $PROJECT_DIR/${JSON_FILE#/work/}" >&2
-  echo "Continuing, but you should verify --json-file matches a file in the project directory." >&2
+if [[ ! -d "${JSON_SOURCE_DIR}" ]]; then
+  echo "Warning: JSON source directory not found: ${JSON_SOURCE_DIR}" >&2
+  echo "Continuing, but you should verify --json-source-dir points to the SFTP drop folder." >&2
 fi
 
 if [[ "$SKIP_INSTALL" != "1" ]]; then
@@ -162,12 +174,19 @@ fi
 
 upsert_env "MARIADB_ROOT_PASSWORD" "$ROOT_PASSWORD"
 upsert_env "MARIADB_HOST" "$DB_HOST"
-upsert_env "MARIADB_ROOT_USER" "root"
-upsert_env "MARIADB_DATABASE_PREFIX" "$DB_PREFIX"
+upsert_env "MARIADB_ROOT_USER" "$APP_USER"
+upsert_env "MARIADB_STAGING_PREFIX" "$STAGING_PREFIX"
+upsert_env "MARIADB_PROD_DATABASE" "$PROD_DB"
 upsert_env "MARIADB_USER" "$APP_USER"
 upsert_env "MARIADB_PASSWORD" "$APP_PASSWORD"
 upsert_env "MARIADB_PORT" "$MARIADB_PORT"
-upsert_env "JSON_FILE" "$JSON_FILE"
+upsert_env "JSON_SOURCE_DIR" "$JSON_SOURCE_DIR"
+upsert_env "JSON_INPUT_DIR" "/json-source"
+upsert_env "JSON_ARCHIVE_DIR" "/json-source/archive"
+upsert_env "JSON_FILE_PATTERN" "$JSON_PATTERN"
+upsert_env "FILE_STABLE_SECONDS" "60"
+upsert_env "FILE_STABILITY_CHECK_INTERVAL" "15"
+upsert_env "KEEP_STAGING_DB" "false"
 upsert_env "BATCH_SIZE" "$BATCH_SIZE"
 upsert_env "LOG_LEVEL" "$LOG_LEVEL"
 
@@ -187,11 +206,12 @@ cat <<EOF
 Deployment bootstrap completed.
 
 Project directory: $PROJECT_DIR
-JSON file: $JSON_FILE
+JSON source dir: $JSON_SOURCE_DIR
 Database host: $DB_HOST
-Database prefix: $DB_PREFIX
+Staging prefix: $STAGING_PREFIX
+Production database: $PROD_DB
 
 Next useful commands:
-  mariadb -h "$DB_HOST" -uroot -p"\$MARIADB_ROOT_PASSWORD" -e "SHOW DATABASES LIKE '${DB_PREFIX}_%';"
+  mariadb -h "$DB_HOST" -u"$APP_USER" -p"\$MARIADB_ROOT_PASSWORD" -e "SHOW DATABASES LIKE '${STAGING_PREFIX}_%';"
   tail -n 100 /var/log/unifibregps-import.log
 EOF

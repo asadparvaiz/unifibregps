@@ -19,15 +19,15 @@ The importer in `app/import_json.py` follows this sequence:
 
 1. Load runtime settings from environment variables.
 2. Validate that the JSON file exists.
-3. Connect to the host MariaDB instance with retry logic using root-level credentials.
-4. Create a fresh database using `MARIADB_DATABASE_PREFIX` plus the current timestamp.
-5. Grant the configured application user access to that database.
-6. Create the destination tables if they do not exist.
+3. Connect to the host MariaDB instance with retry logic using the configured admin credentials.
+4. Create a fresh staging database using `MARIADB_STAGING_PREFIX` plus the current timestamp.
+5. Create the destination tables if they do not exist.
+6. Register the incoming file in `import_batch`.
 7. Stream records from the JSON array using `ijson.items(..., "item")`.
-8. Transform each record into a `RecordRow`.
-9. Insert one ticket row plus any child history rows.
-10. Commit each batch.
-11. Exit with a non-zero status if any step fails.
+8. Insert relational rows into the staging database.
+9. Verify row counts for the staging batch.
+10. Promote the loaded batch into `MARIADB_PROD_DATABASE`.
+11. Archive the file after a successful promotion.
 
 ## Key functions
 
@@ -62,49 +62,63 @@ Retries the MariaDB connection several times. This handles cases where the host 
 
 ### `build_database_name`
 
-Builds the per-run database name in the format:
+Builds the per-run staging database name in the format:
 
-- `unifibregps_yyyymmddhhmmss`
+- `unifibregps_staging_yyyymmddhhmmss`
 
-The prefix is configurable through `MARIADB_DATABASE_PREFIX`.
+The prefix is configurable through `MARIADB_STAGING_PREFIX`.
 
 ### `create_database`
 
-Creates a fresh database for the current import run.
+Creates a fresh staging or production database when needed.
 
 ### `grant_database_access`
 
-Ensures the configured application user can access the newly created database.
+Ensures the configured application user can access the created databases.
 
 ### `ensure_schema`
 
 Creates the relational tables if needed, including:
 
+- `import_batch`
 - `tickets`
 - `ticket_phase_history`
 - `ticket_demande_history`
 - `ticket_propositions`
 
+### `register_batch`
+
+Creates an `import_batch` row for the file being processed.
+
 ### `insert_ticket`
 
-Inserts one ticket row and returns the generated `ticket_id`.
+Inserts one ticket row for the current `batch_id` and `record_index`.
 
 ### `insert_phase_history`, `insert_demande_history`, `insert_propositions`
 
 Insert nested array items into their respective child tables.
+
+### `import_file_to_staging`
+
+Loads one source file into a fresh staging database and verifies the loaded row counts.
+
+### `promote_to_production`
+
+Creates a production `import_batch` row, copies the staging rows into `MARIADB_PROD_DATABASE`, and verifies promoted counts.
 
 ### `import_file`
 
 Coordinates the end-to-end import:
 
 - open database connection
-- create a timestamped database
-- grant app-user access
+- create a timestamped staging database
 - ensure schema
+- register a staging batch
 - insert ticket rows
 - insert child history rows
-- commit in chunks
-- log progress
+- verify staging counts
+- promote into the production database
+- archive the source file on success
 
 ## Batch behavior
 

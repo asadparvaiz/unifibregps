@@ -1,13 +1,16 @@
 #!/usr/bin/env python3
+import dataclasses
+import hashlib
 import logging
 import os
 import re
 import sys
 import time
+import zipfile
 from datetime import datetime
 from pathlib import Path
+from queue import Empty, Queue
 from typing import Iterator
-import zipfile
 
 import ijson
 import mysql.connector
@@ -21,11 +24,27 @@ logging.basicConfig(
 )
 logger = logging.getLogger("json-importer")
 
+
+@dataclasses.dataclass(eq=True)
+class Counts:
+    tickets: int = 0
+    phase_history: int = 0
+    demande_history: int = 0
+    propositions: int = 0
+
+
 def env(name: str, default: str | None = None) -> str:
     value = os.getenv(name, default)
     if value is None or value == "":
         raise RuntimeError(f"Missing required environment variable: {name}")
     return value
+
+
+def env_bool(name: str, default: bool = False) -> bool:
+    raw = os.getenv(name)
+    if raw is None:
+        return default
+    return raw.strip().lower() in {"1", "true", "yes", "on"}
 
 
 def to_optional_str(value) -> str | None:
@@ -66,6 +85,14 @@ def sql_quote(value: str) -> str:
 def stream_records(json_path: Path) -> Iterator[dict]:
     with json_path.open("rb") as handle:
         yield from ijson.items(handle, "item")
+
+
+def sha256sum(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
 
 
 def discover_json_files(source_dir: Path, pattern: str) -> list[Path]:
@@ -111,7 +138,7 @@ def connect_with_retry(max_attempts: int = 20, sleep_seconds: int = 3):
             connection = mysql.connector.connect(
                 host=env("MARIADB_HOST"),
                 port=int(env("MARIADB_PORT", "3306")),
-                user=env("MARIADB_ROOT_USER", "root"),
+                user=env("MARIADB_ROOT_USER"),
                 password=env("MARIADB_ROOT_PASSWORD"),
                 autocommit=False,
             )
@@ -124,16 +151,16 @@ def connect_with_retry(max_attempts: int = 20, sleep_seconds: int = 3):
             time.sleep(sleep_seconds)
 
 
-def build_database_name() -> str:
-    prefix = env("MARIADB_DATABASE_PREFIX", "unifibregps").strip()
+def build_database_name(prefix_env: str, default_prefix: str) -> str:
+    prefix = env(prefix_env, default_prefix).strip()
     if not re.fullmatch(r"[A-Za-z0-9_]+", prefix):
-        raise RuntimeError("MARIADB_DATABASE_PREFIX must contain only letters, numbers, and underscores")
+        raise RuntimeError(f"{prefix_env} must contain only letters, numbers, and underscores")
     return f"{prefix}_{datetime.now().strftime('%Y%m%d%H%M%S')}"
 
 
 def create_database(cursor, database_name: str) -> None:
     cursor.execute(
-        f"CREATE DATABASE `{database_name}` "
+        f"CREATE DATABASE IF NOT EXISTS `{database_name}` "
         "CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci"
     )
 
@@ -152,13 +179,36 @@ def grant_database_access(cursor, database_name: str) -> None:
     cursor.execute("FLUSH PRIVILEGES")
 
 
-def ensure_schema(cursor) -> None:
+def ensure_schema(cursor, db_name: str) -> None:
+    cursor.execute(f"USE `{db_name}`")
+    cursor.execute(
+        """
+        CREATE TABLE IF NOT EXISTS import_batch (
+            batch_id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+            source_file VARCHAR(1024) NOT NULL,
+            source_filename VARCHAR(255) NOT NULL,
+            file_size_bytes BIGINT UNSIGNED NOT NULL,
+            file_sha256 CHAR(64) NOT NULL,
+            imported_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            row_count_tickets INT UNSIGNED NOT NULL DEFAULT 0,
+            row_count_phase_history INT UNSIGNED NOT NULL DEFAULT 0,
+            row_count_demande_history INT UNSIGNED NOT NULL DEFAULT 0,
+            row_count_propositions INT UNSIGNED NOT NULL DEFAULT 0,
+            status ENUM('STARTED', 'LOADED', 'FAILED') NOT NULL DEFAULT 'STARTED',
+            notes TEXT NULL,
+            PRIMARY KEY (batch_id),
+            UNIQUE KEY uk_import_batch_sha256 (file_sha256),
+            KEY idx_import_batch_filename (source_filename),
+            KEY idx_import_batch_imported_at (imported_at)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+        """
+    )
     cursor.execute(
         """
         CREATE TABLE IF NOT EXISTS tickets (
-            id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
-            source_file VARCHAR(255) NOT NULL,
+            batch_id BIGINT UNSIGNED NOT NULL,
             record_index INT NOT NULL,
+            source_file VARCHAR(255) NOT NULL,
             nds VARCHAR(255) NULL,
             bilan_propose BOOLEAN NULL,
             cas_usage VARCHAR(255) NULL,
@@ -208,30 +258,30 @@ def ensure_schema(cursor) -> None:
             statut_oceane VARCHAR(255) NULL,
             vigilance BOOLEAN NULL,
             imported_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-            PRIMARY KEY (id),
-            UNIQUE KEY uq_tickets_source_record (source_file, record_index),
+            PRIMARY KEY (batch_id, record_index),
             KEY idx_tickets_id_ticket (id_ticket),
             KEY idx_tickets_ref_demande (ref_demande),
             KEY idx_tickets_date_modif (date_modif),
-            KEY idx_tickets_statut (statut)
+            KEY idx_tickets_statut (statut),
+            CONSTRAINT fk_tickets_batch
+                FOREIGN KEY (batch_id) REFERENCES import_batch(batch_id)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
         """
     )
     cursor.execute(
         """
         CREATE TABLE IF NOT EXISTS ticket_phase_history (
-            id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
-            ticket_id BIGINT UNSIGNED NOT NULL,
+            batch_id BIGINT UNSIGNED NOT NULL,
+            record_index INT NOT NULL,
             sequence_no INT NOT NULL,
             phase_date DATETIME NULL,
             etape VARCHAR(255) NULL,
             message TEXT NULL,
             utilisateur VARCHAR(255) NULL,
-            PRIMARY KEY (id),
-            UNIQUE KEY uq_ticket_phase_history (ticket_id, sequence_no),
-            KEY idx_ticket_phase_history_ticket (ticket_id),
+            PRIMARY KEY (batch_id, record_index, sequence_no),
+            KEY idx_ticket_phase_history_batch (batch_id),
             CONSTRAINT fk_ticket_phase_history_ticket
-                FOREIGN KEY (ticket_id) REFERENCES tickets(id)
+                FOREIGN KEY (batch_id, record_index) REFERENCES tickets(batch_id, record_index)
                 ON DELETE CASCADE
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
         """
@@ -239,17 +289,16 @@ def ensure_schema(cursor) -> None:
     cursor.execute(
         """
         CREATE TABLE IF NOT EXISTS ticket_demande_history (
-            id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
-            ticket_id BIGINT UNSIGNED NOT NULL,
+            batch_id BIGINT UNSIGNED NOT NULL,
+            record_index INT NOT NULL,
             sequence_no INT NOT NULL,
             profil VARCHAR(255) NULL,
             utilisateur VARCHAR(255) NULL,
             statut VARCHAR(255) NULL,
-            PRIMARY KEY (id),
-            UNIQUE KEY uq_ticket_demande_history (ticket_id, sequence_no),
-            KEY idx_ticket_demande_history_ticket (ticket_id),
+            PRIMARY KEY (batch_id, record_index, sequence_no),
+            KEY idx_ticket_demande_history_batch (batch_id),
             CONSTRAINT fk_ticket_demande_history_ticket
-                FOREIGN KEY (ticket_id) REFERENCES tickets(id)
+                FOREIGN KEY (batch_id, record_index) REFERENCES tickets(batch_id, record_index)
                 ON DELETE CASCADE
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
         """
@@ -257,29 +306,83 @@ def ensure_schema(cursor) -> None:
     cursor.execute(
         """
         CREATE TABLE IF NOT EXISTS ticket_propositions (
-            id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
-            ticket_id BIGINT UNSIGNED NOT NULL,
+            batch_id BIGINT UNSIGNED NOT NULL,
+            record_index INT NOT NULL,
             sequence_no INT NOT NULL,
             added_ts DATETIME NULL,
             comment_text TEXT NULL,
             login_name VARCHAR(255) NULL,
             proposition_text TEXT NULL,
             response_du_client TEXT NULL,
-            PRIMARY KEY (id),
-            UNIQUE KEY uq_ticket_propositions (ticket_id, sequence_no),
-            KEY idx_ticket_propositions_ticket (ticket_id),
+            PRIMARY KEY (batch_id, record_index, sequence_no),
+            KEY idx_ticket_propositions_batch (batch_id),
             CONSTRAINT fk_ticket_propositions_ticket
-                FOREIGN KEY (ticket_id) REFERENCES tickets(id)
+                FOREIGN KEY (batch_id, record_index) REFERENCES tickets(batch_id, record_index)
                 ON DELETE CASCADE
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
         """
     )
 
 
-def transform_ticket(record: dict, source_file: str, record_index: int) -> dict:
+def register_batch(cursor, input_path: Path, file_size: int, file_sha256: str) -> int:
+    cursor.execute(
+        """
+        INSERT INTO import_batch (
+            source_file, source_filename, file_size_bytes, file_sha256, status
+        ) VALUES (%s, %s, %s, %s, 'STARTED')
+        """,
+        (str(input_path.resolve()), input_path.name, file_size, file_sha256),
+    )
+    return int(cursor.lastrowid)
+
+
+def update_batch_status(cursor, batch_id: int, status: str, counts: Counts, notes: str = "") -> None:
+    cursor.execute(
+        """
+        UPDATE import_batch
+        SET status = %s,
+            row_count_tickets = %s,
+            row_count_phase_history = %s,
+            row_count_demande_history = %s,
+            row_count_propositions = %s,
+            notes = NULLIF(%s, '')
+        WHERE batch_id = %s
+        """,
+        (
+            status,
+            counts.tickets,
+            counts.phase_history,
+            counts.demande_history,
+            counts.propositions,
+            notes,
+            batch_id,
+        ),
+    )
+
+
+def find_batch_by_sha(cursor, db_name: str, file_sha256: str) -> tuple[int, str] | None:
+    ensure_schema(cursor, db_name)
+    cursor.execute(
+        """
+        SELECT batch_id, source_filename
+        FROM import_batch
+        WHERE file_sha256 = %s
+        ORDER BY batch_id DESC
+        LIMIT 1
+        """,
+        (file_sha256,),
+    )
+    row = cursor.fetchone()
+    if row is None:
+        return None
+    return int(row[0]), str(row[1])
+
+
+def transform_ticket(record: dict, source_file: str, record_index: int, batch_id: int) -> dict:
     return {
-        "source_file": source_file,
+        "batch_id": batch_id,
         "record_index": record_index,
+        "source_file": source_file,
         "nds": to_optional_str(record.get("NDS")),
         "bilan_propose": normalize_bool(record.get("bilan_propose")),
         "cas_usage": to_optional_str(record.get("cas_usage")),
@@ -331,124 +434,316 @@ def transform_ticket(record: dict, source_file: str, record_index: int) -> dict:
     }
 
 
-def insert_ticket(cursor, ticket: dict) -> int:
+def insert_ticket(cursor, ticket: dict) -> None:
     placeholders = ", ".join(["%s"] * len(ticket))
     columns = ", ".join(ticket.keys())
-    cursor.execute(
-        f"INSERT INTO tickets ({columns}) VALUES ({placeholders})",
-        list(ticket.values()),
-    )
-    return cursor.lastrowid
+    cursor.execute(f"INSERT INTO tickets ({columns}) VALUES ({placeholders})", list(ticket.values()))
 
 
-def insert_phase_history(cursor, ticket_id: int, entries: list[dict]) -> None:
+def insert_phase_history(cursor, batch_id: int, record_index: int, entries: list[dict]) -> int:
     if not entries:
-        return
+        return 0
+    rows = [
+        (
+            batch_id,
+            record_index,
+            index,
+            parse_fr_datetime(entry.get("Date")),
+            to_optional_str(entry.get("Etape")),
+            to_optional_str(entry.get("Message")),
+            to_optional_str(entry.get("Utilisateur")),
+        )
+        for index, entry in enumerate(entries, start=1)
+    ]
     cursor.executemany(
         """
         INSERT INTO ticket_phase_history (
-            ticket_id, sequence_no, phase_date, etape, message, utilisateur
-        ) VALUES (%s, %s, %s, %s, %s, %s)
+            batch_id, record_index, sequence_no, phase_date, etape, message, utilisateur
+        ) VALUES (%s, %s, %s, %s, %s, %s, %s)
         """,
-        [
-            (
-                ticket_id,
-                index,
-                parse_fr_datetime(entry.get("Date")),
-                to_optional_str(entry.get("Etape")),
-                to_optional_str(entry.get("Message")),
-                to_optional_str(entry.get("Utilisateur")),
-            )
-            for index, entry in enumerate(entries, start=1)
-        ],
+        rows,
     )
+    return len(rows)
 
 
-def insert_demande_history(cursor, ticket_id: int, entries: list[dict]) -> None:
+def insert_demande_history(cursor, batch_id: int, record_index: int, entries: list[dict]) -> int:
     if not entries:
-        return
+        return 0
+    rows = [
+        (
+            batch_id,
+            record_index,
+            index,
+            to_optional_str(entry.get("Profil")),
+            to_optional_str(entry.get("Utilisateur")),
+            to_optional_str(entry.get("statut")),
+        )
+        for index, entry in enumerate(entries, start=1)
+    ]
     cursor.executemany(
         """
         INSERT INTO ticket_demande_history (
-            ticket_id, sequence_no, profil, utilisateur, statut
-        ) VALUES (%s, %s, %s, %s, %s)
+            batch_id, record_index, sequence_no, profil, utilisateur, statut
+        ) VALUES (%s, %s, %s, %s, %s, %s)
         """,
-        [
-            (
-                ticket_id,
-                index,
-                to_optional_str(entry.get("Profil")),
-                to_optional_str(entry.get("Utilisateur")),
-                to_optional_str(entry.get("statut")),
-            )
-            for index, entry in enumerate(entries, start=1)
-        ],
+        rows,
     )
+    return len(rows)
 
 
-def insert_propositions(cursor, ticket_id: int, entries: list[dict]) -> None:
-    if not entries:
-        return
+def insert_propositions(cursor, batch_id: int, record_index: int, entries: list[dict]) -> int:
+    dict_entries = [entry for entry in entries if isinstance(entry, dict)]
+    if not dict_entries:
+        return 0
+    rows = [
+        (
+            batch_id,
+            record_index,
+            index,
+            parse_fr_datetime(entry.get("addedTs")),
+            to_optional_str(entry.get("comment")),
+            to_optional_str(entry.get("loginName")),
+            to_optional_str(entry.get("proposition")),
+            to_optional_str(entry.get("responseDuClient")),
+        )
+        for index, entry in enumerate(dict_entries, start=1)
+    ]
     cursor.executemany(
         """
         INSERT INTO ticket_propositions (
-            ticket_id, sequence_no, added_ts, comment_text, login_name, proposition_text, response_du_client
-        ) VALUES (%s, %s, %s, %s, %s, %s, %s)
+            batch_id, record_index, sequence_no, added_ts, comment_text, login_name, proposition_text, response_du_client
+        ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
         """,
-        [
-            (
-                ticket_id,
-                index,
-                parse_fr_datetime(entry.get("addedTs")),
-                to_optional_str(entry.get("comment")),
-                to_optional_str(entry.get("loginName")),
-                to_optional_str(entry.get("proposition")),
-                to_optional_str(entry.get("responseDuClient")),
-            )
-            for index, entry in enumerate(entries, start=1)
-            if isinstance(entry, dict)
-        ],
+        rows,
+    )
+    return len(rows)
+
+
+def count_rows_for_batch(cursor, table_name: str, batch_id: int) -> int:
+    cursor.execute(f"SELECT COUNT(*) FROM {table_name} WHERE batch_id = %s", (batch_id,))
+    row = cursor.fetchone()
+    return int(row[0])
+
+
+def get_loaded_counts(cursor, batch_id: int) -> Counts:
+    return Counts(
+        tickets=count_rows_for_batch(cursor, "tickets", batch_id),
+        phase_history=count_rows_for_batch(cursor, "ticket_phase_history", batch_id),
+        demande_history=count_rows_for_batch(cursor, "ticket_demande_history", batch_id),
+        propositions=count_rows_for_batch(cursor, "ticket_propositions", batch_id),
     )
 
 
-def import_file(json_path: Path, batch_size: int) -> tuple[str, int]:
+def import_file_to_staging(json_path: Path) -> tuple[str, int, Counts]:
     connection = connect_with_retry()
-    database_name = build_database_name()
-    processed_records = 0
+    staging_db_name = build_database_name("MARIADB_STAGING_PREFIX", "unifibregps_staging")
+    counts = Counts()
+    batch_id = 0
+    file_size = json_path.stat().st_size
+    file_sha256 = sha256sum(json_path)
 
     try:
         with connection.cursor() as cursor:
-            create_database(cursor, database_name)
-            grant_database_access(cursor, database_name)
-            cursor.execute(f"USE `{database_name}`")
-            ensure_schema(cursor)
+            create_database(cursor, staging_db_name)
+            grant_database_access(cursor, staging_db_name)
+            ensure_schema(cursor, staging_db_name)
+            batch_id = register_batch(cursor, json_path, file_size, file_sha256)
             connection.commit()
 
-            for index, record in enumerate(stream_records(json_path), start=1):
-                ticket = transform_ticket(record, json_path.name, index)
-                ticket_id = insert_ticket(cursor, ticket)
-                insert_phase_history(cursor, ticket_id, record.get("phase_history") or [])
-                insert_demande_history(cursor, ticket_id, record.get("demande_history") or [])
-                insert_propositions(cursor, ticket_id, record.get("proposition") or [])
-                processed_records += 1
+            for record_index, record in enumerate(stream_records(json_path), start=1):
+                insert_ticket(cursor, transform_ticket(record, json_path.name, record_index, batch_id))
+                counts.tickets += 1
+                counts.phase_history += insert_phase_history(
+                    cursor, batch_id, record_index, record.get("phase_history") or []
+                )
+                counts.demande_history += insert_demande_history(
+                    cursor, batch_id, record_index, record.get("demande_history") or []
+                )
+                counts.propositions += insert_propositions(
+                    cursor, batch_id, record_index, record.get("proposition") or []
+                )
 
-                if processed_records % batch_size == 0:
+                if counts.tickets % int(env("BATCH_SIZE", "500")) == 0:
                     connection.commit()
-                    logger.info("Processed %s records", processed_records)
+                    logger.info("Processed %s records into %s", counts.tickets, staging_db_name)
 
+            actual_counts = get_loaded_counts(cursor, batch_id)
+            if actual_counts != counts:
+                raise RuntimeError(f"Loaded row counts do not match expected counts: expected={counts}, actual={actual_counts}")
+            update_batch_status(cursor, batch_id, "LOADED", actual_counts)
             connection.commit()
-
-        logger.info("Finished importing %s into database %s", json_path.name, database_name)
-        return database_name, processed_records
+            return staging_db_name, batch_id, actual_counts
+    except Exception as exc:
+        connection.rollback()
+        if batch_id:
+            try:
+                with connection.cursor() as cursor:
+                    ensure_schema(cursor, staging_db_name)
+                    update_batch_status(cursor, batch_id, "FAILED", counts, str(exc))
+                    connection.commit()
+            except Exception:
+                pass
+        raise
     finally:
         connection.close()
 
 
-def main() -> int:
+def promote_table(cursor, prod_db_name: str, prod_batch_id: int, staging_db_name: str, staging_batch_id: int, table_name: str, columns: list[str]) -> None:
+    projected = ", ".join("%s AS batch_id" if col == "batch_id" else col for col in columns)
+    insert_columns = ", ".join(columns)
+    sql = f"""
+        INSERT INTO `{prod_db_name}`.{table_name} ({insert_columns})
+        SELECT {projected}
+        FROM `{staging_db_name}`.{table_name}
+        WHERE batch_id = %s
+    """
+    params: list[object] = []
+    for col in columns:
+        if col == "batch_id":
+            params.append(prod_batch_id)
+    params.append(staging_batch_id)
+    cursor.execute(sql, tuple(params))
+
+
+def promote_to_production(json_path: Path, staging_db_name: str, staging_batch_id: int, counts: Counts) -> tuple[int, bool]:
+    prod_db_name = env("MARIADB_PROD_DATABASE", "unifibregps_prod")
+    file_size = json_path.stat().st_size
+    file_sha256 = sha256sum(json_path)
+    connection = connect_with_retry()
+    prod_batch_id = 0
+
+    try:
+        with connection.cursor() as cursor:
+            create_database(cursor, prod_db_name)
+            grant_database_access(cursor, prod_db_name)
+            ensure_schema(cursor, prod_db_name)
+            duplicate = find_batch_by_sha(cursor, prod_db_name, file_sha256)
+            if duplicate is not None:
+                connection.commit()
+                return duplicate[0], True
+
+            cursor.execute(f"USE `{prod_db_name}`")
+            prod_batch_id = register_batch(cursor, json_path, file_size, file_sha256)
+            update_batch_status(cursor, prod_batch_id, "STARTED", counts, f"staging_db={staging_db_name}; staging_batch_id={staging_batch_id}")
+
+            promote_table(
+                cursor,
+                prod_db_name,
+                prod_batch_id,
+                staging_db_name,
+                staging_batch_id,
+                "tickets",
+                [
+                    "batch_id", "record_index", "source_file", "nds", "bilan_propose", "cas_usage", "cid",
+                    "civilite", "code_postal", "date_creation_demande", "date_creation_ticket", "date_fin_demande",
+                    "date_fin_estimee", "date_modif", "date_rdv_client", "date_rdvtech", "date_reveil",
+                    "dernier_commentaire", "dernier_conseiller", "entite_client", "entite_traitement",
+                    "evol_demande", "id_canal", "id_cas_usage", "id_offre", "id_ticket", "label_offre",
+                    "mmverite", "mobile_contact", "motif", "msisdn", "nom_boutique", "nom_client", "nom_du_test",
+                    "observation", "pid_cliend", "prenom_client", "prevision_j90", "priorite", "ref_demande",
+                    "ref_ext2", "ref_ext3", "ref_ext4", "ref_ext5", "ref_ext6", "sans_interaction", "score",
+                    "situation", "statut", "statut_oceane", "vigilance", "imported_at"
+                ],
+            )
+            promote_table(
+                cursor,
+                prod_db_name,
+                prod_batch_id,
+                staging_db_name,
+                staging_batch_id,
+                "ticket_phase_history",
+                ["batch_id", "record_index", "sequence_no", "phase_date", "etape", "message", "utilisateur"],
+            )
+            promote_table(
+                cursor,
+                prod_db_name,
+                prod_batch_id,
+                staging_db_name,
+                staging_batch_id,
+                "ticket_demande_history",
+                ["batch_id", "record_index", "sequence_no", "profil", "utilisateur", "statut"],
+            )
+            promote_table(
+                cursor,
+                prod_db_name,
+                prod_batch_id,
+                staging_db_name,
+                staging_batch_id,
+                "ticket_propositions",
+                ["batch_id", "record_index", "sequence_no", "added_ts", "comment_text", "login_name", "proposition_text", "response_du_client"],
+            )
+
+            actual_counts = get_loaded_counts(cursor, prod_batch_id)
+            if actual_counts != counts:
+                raise RuntimeError(f"Production row counts do not match staging counts: expected={counts}, actual={actual_counts}")
+            update_batch_status(cursor, prod_batch_id, "LOADED", actual_counts, f"staging_db={staging_db_name}; staging_batch_id={staging_batch_id}")
+            connection.commit()
+            return prod_batch_id, False
+    except Exception as exc:
+        connection.rollback()
+        if prod_batch_id:
+            try:
+                with connection.cursor() as cursor:
+                    ensure_schema(cursor, prod_db_name)
+                    update_batch_status(cursor, prod_batch_id, "FAILED", counts, str(exc))
+                    connection.commit()
+            except Exception:
+                pass
+        raise
+    finally:
+        connection.close()
+
+
+def drop_database(db_name: str) -> None:
+    connection = connect_with_retry()
+    try:
+        with connection.cursor() as cursor:
+            cursor.execute(f"DROP DATABASE IF EXISTS `{db_name}`")
+        connection.commit()
+    finally:
+        connection.close()
+
+
+def process_one_file(json_path: Path, archive_dir: Path) -> None:
+    logger.info("Starting import for %s", json_path.name)
+    file_sha256 = sha256sum(json_path)
+    prod_db_name = env("MARIADB_PROD_DATABASE", "unifibregps_prod")
+
+    connection = connect_with_retry()
+    try:
+        with connection.cursor() as cursor:
+            duplicate = find_batch_by_sha(cursor, prod_db_name, file_sha256)
+            connection.commit()
+        if duplicate is not None:
+            archive_json_file(json_path, archive_dir)
+            logger.info("Skipped duplicate file %s; existing prod batch_id=%s", json_path.name, duplicate[0])
+            return
+    finally:
+        connection.close()
+
+    staging_db_name, staging_batch_id, counts = import_file_to_staging(json_path)
+    prod_batch_id, duplicate = promote_to_production(json_path, staging_db_name, staging_batch_id, counts)
+
+    if not env_bool("KEEP_STAGING_DB", False):
+        drop_database(staging_db_name)
+
+    archive_json_file(json_path, archive_dir)
+    if duplicate:
+        logger.info("Skipped duplicate file %s during promotion; prod batch_id=%s", json_path.name, prod_batch_id)
+    else:
+        logger.info(
+            "Imported %s; staging_db=%s; prod_db=%s; prod_batch_id=%s",
+            json_path.name,
+            staging_db_name,
+            prod_db_name,
+            prod_batch_id,
+        )
+
+
+def run_one_shot() -> int:
     source_dir = Path(env("JSON_INPUT_DIR", "/json-source"))
     archive_dir = Path(env("JSON_ARCHIVE_DIR", str(source_dir / "archive")))
     file_pattern = env("JSON_FILE_PATTERN", "*.json")
-    batch_size = int(env("BATCH_SIZE", "500"))
     stable_seconds = int(env("FILE_STABLE_SECONDS", "60"))
     stability_check_interval = int(env("FILE_STABILITY_CHECK_INTERVAL", "15"))
 
@@ -467,16 +762,96 @@ def main() -> int:
 
     for json_path in ready_files:
         try:
-            database_name, processed_records = import_file(json_path, batch_size)
-            archive_json_file(json_path, archive_dir)
+            process_one_file(json_path, archive_dir)
         except Exception:
             logger.exception("Import failed for %s", json_path.name)
             return 1
-
-        logger.info("Created database: %s", database_name)
-        logger.info("Rows inserted into tickets from %s: %s", json_path.name, processed_records)
-
     return 0
+
+
+def run_watch_loop() -> int:
+    try:
+        from watchdog.events import FileSystemEventHandler
+        from watchdog.observers import Observer
+    except ImportError as exc:
+        raise SystemExit("Missing dependency 'watchdog'. Install it with: pip install -r requirements.txt") from exc
+
+    source_dir = Path(env("JSON_SOURCE_DIR"))
+    archive_dir = Path(env("JSON_ARCHIVE_DIR", str(source_dir / "archive")))
+    stable_seconds = float(env("FILE_STABLE_SECONDS", "60"))
+    file_pattern = env("JSON_FILE_PATTERN", "*.json")
+
+    if not source_dir.exists():
+        raise SystemExit(f"JSON source directory not found: {source_dir}")
+    archive_dir.mkdir(parents=True, exist_ok=True)
+
+    queue: Queue[Path] = Queue()
+    queued: set[Path] = set()
+    processing: set[Path] = set()
+
+    def is_candidate(path: Path) -> bool:
+        return path.is_file() and path.match(file_pattern)
+
+    class WatchHandler(FileSystemEventHandler):
+        def _enqueue(self, raw_path: str):
+            path = Path(raw_path).resolve()
+            if not is_candidate(path):
+                return
+            if path in queued or path in processing:
+                return
+            queued.add(path)
+            queue.put(path)
+
+        def on_closed(self, event):
+            if not event.is_directory:
+                self._enqueue(event.src_path)
+
+        def on_created(self, event):
+            if not event.is_directory:
+                self._enqueue(event.src_path)
+
+        def on_moved(self, event):
+            if not event.is_directory:
+                self._enqueue(event.dest_path)
+
+    observer = Observer()
+    observer.schedule(WatchHandler(), str(source_dir), recursive=False)
+    observer.start()
+
+    for backlog in discover_json_files(source_dir, file_pattern):
+        if backlog not in queued:
+            queued.add(backlog.resolve())
+            queue.put(backlog.resolve())
+
+    logger.info("Watching %s for %s; archive_dir=%s", source_dir, file_pattern, archive_dir)
+    try:
+        while True:
+            try:
+                candidate = queue.get(timeout=1.0)
+            except Empty:
+                continue
+            queued.discard(candidate)
+            processing.add(candidate)
+            try:
+                while not is_file_ready(candidate, int(stable_seconds), 1):
+                    time.sleep(min(1.0, stable_seconds / 2))
+                process_one_file(candidate, archive_dir)
+            except Exception as exc:
+                logger.error("ERROR while processing %s: %s", candidate.name, exc)
+            finally:
+                processing.discard(candidate)
+    except KeyboardInterrupt:
+        logger.info("Stopping watch mode")
+        return 0
+    finally:
+        observer.stop()
+        observer.join()
+
+
+def main() -> int:
+    if "--watch" in sys.argv[1:]:
+        return run_watch_loop()
+    return run_one_shot()
 
 
 if __name__ == "__main__":

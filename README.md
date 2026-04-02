@@ -1,15 +1,15 @@
 # Unifibre GPS JSON Importer
 
-This project imports the JSON file in this folder into a new MariaDB database using a streaming Python importer. The importer runs in Docker and connects to a MariaDB server already installed on the Ubuntu host. Each run creates a fresh database named `unifibregps_yyyymmddhhmmss`.
+This project imports incoming JSON files into MariaDB using a streaming Python importer. The importer runs in Docker, watches an SFTP drop folder, loads each file into a fresh staging database, verifies the load, promotes it into a fixed production database, then archives the source file.
 
 ## What it does
 
 - Streams the top-level JSON array with `ijson`.
 - Imports the top-level ticket fields into SQL columns in a relational table.
 - Imports nested arrays into separate child tables instead of storing raw JSON.
-- Watches the JSON drop folder for ready files and skips files that are still changing.
-- Creates a fresh destination database on each run using a timestamp suffix.
-- Creates the destination table automatically inside that database.
+- Can watch the JSON drop folder for new files using filesystem events.
+- Loads each file into a fresh staging database using a timestamp suffix.
+- Promotes a verified staging load into a fixed production database.
 - Preserves ticket histories in dedicated SQL tables.
 - Zips successfully imported JSON files and moves them into an archive folder.
 
@@ -45,13 +45,15 @@ cp .env.example .env
 MARIADB_ROOT_PASSWORD=...
 MARIADB_PASSWORD=...
 MARIADB_HOST=host.docker.internal
-MARIADB_DATABASE_PREFIX=unifibregps
+MARIADB_STAGING_PREFIX=unifibregps_staging
+MARIADB_PROD_DATABASE=unifibregps_prod
 JSON_SOURCE_DIR=/home/ora/depot/gps
 JSON_INPUT_DIR=/json-source
 JSON_ARCHIVE_DIR=/json-source/archive
 JSON_FILE_PATTERN=*.json
 FILE_STABLE_SECONDS=60
 FILE_STABILITY_CHECK_INTERVAL=15
+KEEP_STAGING_DB=false
 ```
 
 4. Make the runner executable:
@@ -79,10 +81,16 @@ docker compose build importer
 ./scripts/run_import.sh
 ```
 
+Watch mode:
+
+```bash
+./scripts/watch_json_drop.sh
+```
+
 ## Query the imported data
 
 ```bash
-mariadb -h"$MARIADB_HOST" -uroot -p"$MARIADB_ROOT_PASSWORD" -e "SHOW DATABASES LIKE 'unifibregps_%';"
+mariadb -h"$MARIADB_HOST" -u"$MARIADB_ROOT_USER" -p"$MARIADB_ROOT_PASSWORD" -e "SHOW DATABASES LIKE 'unifibregps_%';"
 ```
 
 ## Cron example
@@ -106,11 +114,13 @@ If you want imports to start when SFTP finishes writing a file into the drop fol
 - The importer container reads the project from `/work` and the source JSON directory from `JSON_SOURCE_DIR` mounted as `/json-source`.
 - The importer scans `JSON_INPUT_DIR` for matching files from `JSON_FILE_PATTERN`.
 - `FILE_STABLE_SECONDS` and `FILE_STABILITY_CHECK_INTERVAL` control when a newly delivered SFTP file is considered safe to process.
+- Each file is loaded into a staging database named from `MARIADB_STAGING_PREFIX`.
+- Successful staging loads are promoted into `MARIADB_PROD_DATABASE`.
+- By default the staging database is dropped after promotion; set `KEEP_STAGING_DB=true` if you want to keep it.
 - After a successful import, the source file is zipped and moved into `JSON_ARCHIVE_DIR`.
 - `MARIADB_HOST` should point to the MariaDB server reachable from the importer container. On Ubuntu with MariaDB on the same host, `host.docker.internal` works through Docker's `host-gateway` mapping.
-- The importer uses root-level MariaDB credentials to create a new database and then grants the app user access to it.
-- The importer creates a new database on every run using `MARIADB_DATABASE_PREFIX` plus the current timestamp.
-- The current schema uses a relational model: `tickets`, `ticket_phase_history`, `ticket_demande_history`, and `ticket_propositions`.
+- The importer uses the configured admin credentials to create staging and production databases and then grants the app user access to them.
+- The current schema uses a relational model: `import_batch`, `tickets`, `ticket_phase_history`, `ticket_demande_history`, and `ticket_propositions`.
 
 ## Documentation
 

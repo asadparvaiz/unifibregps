@@ -11,19 +11,21 @@ The deployment result is:
 - `.env` configured with credentials
 - the JSON file mounted into the importer container
 - optional automatic invocation when SFTP finishes writing a file into the drop folder
+- staging databases promoted into a fixed production database
 
 ## Deployment summary
 
 Each execution of the importer creates a database named:
 
-- `unifibregps_yyyymmddhhmmss`
+- `unifibregps_staging_yyyymmddhhmmss`
 
 The importer:
 
 - reads the JSON file in streaming mode
-- creates a fresh database
+- creates a fresh staging database
 - creates the relational destination tables
 - inserts the JSON records in batches
+- promotes verified staging data into production
 - archives processed files into a zip file
 
 ## Prerequisites
@@ -81,7 +83,6 @@ Install Docker and the Compose plugin:
 
 ```bash
 sudo apt install -y docker.io docker-compose-plugin
-sudo apt install -y inotify-tools
 ```
 
 Enable and start Docker:
@@ -181,7 +182,8 @@ Set the values explicitly:
 MARIADB_HOST=host.docker.internal
 MARIADB_ROOT_USER=root
 MARIADB_ROOT_PASSWORD=replace_with_strong_root_password
-MARIADB_DATABASE_PREFIX=unifibregps
+MARIADB_STAGING_PREFIX=unifibregps_staging
+MARIADB_PROD_DATABASE=unifibregps_prod
 MARIADB_USER=unifibre
 MARIADB_PASSWORD=replace_with_strong_app_password
 MARIADB_PORT=3306
@@ -199,7 +201,8 @@ Notes:
 
 - `MARIADB_ROOT_PASSWORD` is used by the importer to create a new database on each run.
 - `MARIADB_HOST` must point to the host MariaDB server as seen from inside the container.
-- `MARIADB_DATABASE_PREFIX` controls the database naming prefix.
+- `MARIADB_STAGING_PREFIX` controls the per-run staging database names.
+- `MARIADB_PROD_DATABASE` is the fixed production database that receives promoted data.
 - `JSON_SOURCE_DIR` must point to the host folder where SFTP drops the JSON files.
 - `JSON_INPUT_DIR` is the corresponding in-container path used by the importer.
 - `JSON_ARCHIVE_DIR` is where successfully processed files are zipped and moved.
@@ -265,9 +268,10 @@ What should happen:
 
 1. the importer container runs once
 2. it connects to the host MariaDB instance
-3. a new database named like `unifibregps_20260330143015` is created
-4. `tickets` and the child history tables are created in that database
+3. a new staging database named like `unifibregps_staging_20260330143015` is created
+4. `import_batch`, `tickets`, and the child history tables are created in that staging database
 5. the JSON file is imported in batches
+6. the loaded batch is promoted into `unifibregps_prod`
 
 ## Step 13: Enable automatic invocation on file arrival
 
@@ -281,7 +285,7 @@ This installs and starts:
 
 - `unifibregps-watch.service`
 
-The service watches the drop folder with `inotifywait` and triggers on:
+The watcher runs the importer in watch mode and uses filesystem events to trigger on:
 
 - `close_write`
 - `moved_to`
@@ -301,19 +305,19 @@ sudo journalctl -u unifibregps-watch.service -f
 List the created databases:
 
 ```bash
-mariadb -h"$MARIADB_HOST" -uroot -p"$MARIADB_ROOT_PASSWORD" -e "SHOW DATABASES LIKE 'unifibregps_%';"
+mariadb -h"$MARIADB_HOST" -u"$MARIADB_ROOT_USER" -p"$MARIADB_ROOT_PASSWORD" -e "SHOW DATABASES LIKE 'unifibregps_%';"
 ```
 
 Pick the newest database and count rows:
 
 ```bash
-mariadb -h"$MARIADB_HOST" -uroot -p"$MARIADB_ROOT_PASSWORD" unifibregps_20260330143015 -e "SELECT COUNT(*) AS rows_loaded FROM tickets;"
+mariadb -h"$MARIADB_HOST" -u"$MARIADB_ROOT_USER" -p"$MARIADB_ROOT_PASSWORD" unifibregps_prod -e "SELECT COUNT(*) AS rows_loaded FROM tickets;"
 ```
 
 Inspect a few sample records:
 
 ```bash
-mariadb -h"$MARIADB_HOST" -uroot -p"$MARIADB_ROOT_PASSWORD" unifibregps_20260330143015 -e "SELECT id_ticket, ref_demande, statut FROM tickets LIMIT 10;"
+mariadb -h"$MARIADB_HOST" -u"$MARIADB_ROOT_USER" -p"$MARIADB_ROOT_PASSWORD" unifibregps_prod -e "SELECT id_ticket, ref_demande, statut FROM tickets LIMIT 10;"
 ```
 
 ## Step 16: Configure scheduled execution with cron
@@ -507,6 +511,6 @@ Deployment is complete when all of the following are true:
 - `docker compose config` succeeds
 - `docker compose build importer` succeeds
 - `./scripts/run_import.sh` succeeds
-- at least one `unifibregps_yyyymmddhhmmss` database exists
+- at least one `unifibregps_staging_yyyymmddhhmmss` database exists
 - `tickets` contains rows in the newest database
 - cron is configured and logging to a file
