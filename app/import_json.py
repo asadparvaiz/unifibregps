@@ -712,6 +712,8 @@ def process_one_file(json_path: Path, archive_dir: Path) -> None:
     connection = connect_with_retry()
     try:
         with connection.cursor() as cursor:
+            create_database(cursor, prod_db_name)
+            grant_database_access(cursor, prod_db_name)
             duplicate = find_batch_by_sha(cursor, prod_db_name, file_sha256)
             connection.commit()
         if duplicate is not None:
