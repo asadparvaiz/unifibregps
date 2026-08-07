@@ -115,6 +115,7 @@ If you want imports to start when SFTP finishes writing a file into the drop fol
 
 - The importer container reads the project from `/work` and the inbox JSON directory from `JSON_SOURCE_DIR` mounted as `/json-source`.
 - `JSON_DROP_DIR` is the real SFTP drop folder. It is only ever read from; files are copied (never moved or deleted) into the `JSON_SOURCE_DIR` inbox by `scripts/sync_drop_to_inbox.sh`.
+- If Docker is installed via snap, bind mounts outside `$HOME` (e.g. under `/data`) silently mount as empty directories. Make sure `JSON_SOURCE_DIR` (the inbox) lives under your home directory in that case.
 - The importer scans `JSON_INPUT_DIR` for matching files from `JSON_FILE_PATTERN`.
 - `FILE_STABLE_SECONDS` and `FILE_STABILITY_CHECK_INTERVAL` control when a newly delivered SFTP file is considered safe to process.
 - Each file is loaded into a staging database named from `MARIADB_STAGING_PREFIX`.
