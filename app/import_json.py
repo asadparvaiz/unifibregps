@@ -5,8 +5,8 @@ import logging
 import os
 import re
 import sys
+import tarfile
 import time
-import zipfile
 from datetime import datetime
 from pathlib import Path
 from queue import Empty, Queue
@@ -123,10 +123,10 @@ def is_file_ready(json_path: Path, stable_seconds: int, stability_check_interval
 
 def archive_json_file(json_path: Path, archive_dir: Path) -> Path:
     archive_dir.mkdir(parents=True, exist_ok=True)
-    archive_name = f"{json_path.stem}_{datetime.now().strftime('%Y%m%d%H%M%S')}.zip"
+    archive_name = f"{json_path.stem}_{datetime.now().strftime('%Y%m%d%H%M%S')}.tar.gz"
     archive_path = archive_dir / archive_name
-    with zipfile.ZipFile(archive_path, "w", compression=zipfile.ZIP_DEFLATED) as archive_handle:
-        archive_handle.write(json_path, arcname=json_path.name)
+    with tarfile.open(archive_path, "w:gz") as archive_handle:
+        archive_handle.add(json_path, arcname=json_path.name)
     json_path.unlink()
     logger.info("Archived %s to %s", json_path.name, archive_path)
     return archive_path

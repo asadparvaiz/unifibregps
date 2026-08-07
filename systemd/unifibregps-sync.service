@@ -1,0 +1,16 @@
+[Unit]
+Description=Copy new Unifibre GPS files from the SFTP drop folder into the inbox
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/unifibregps
+ExecStart=/opt/unifibregps/scripts/sync_drop_to_inbox.sh
+Restart=always
+RestartSec=5
+User=ath
+Group=ath
+
+[Install]
+WantedBy=multi-user.target

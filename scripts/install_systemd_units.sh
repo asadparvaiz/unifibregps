@@ -21,27 +21,38 @@ require_command sudo
 require_command sed
 require_command systemctl
 
-tmp_service="$(mktemp)"
-trap 'rm -f "$tmp_service"' EXIT
+install_unit() {
+  local unit_name="$1"
+  local tmp_service
+  tmp_service="$(mktemp)"
+  sed \
+    -e "s|/opt/unifibregps|${PROJECT_PATH}|g" \
+    -e "s|User=ath|User=${SERVICE_USER}|g" \
+    -e "s|Group=ath|Group=${SERVICE_GROUP}|g" \
+    "${SYSTEMD_DIR}/${unit_name}" > "${tmp_service}"
+  sudo cp "${tmp_service}" "/etc/systemd/system/${unit_name}"
+  rm -f "${tmp_service}"
+}
 
-sed \
-  -e "s|/opt/unifibregps|${PROJECT_PATH}|g" \
-  -e "s|User=ath|User=${SERVICE_USER}|g" \
-  -e "s|Group=ath|Group=${SERVICE_GROUP}|g" \
-  "${SYSTEMD_DIR}/unifibregps-watch.service" > "${tmp_service}"
+install_unit "unifibregps-sync.service"
+install_unit "unifibregps-watch.service"
 
-sudo cp "${tmp_service}" /etc/systemd/system/unifibregps-watch.service
 sudo systemctl daemon-reload
+sudo systemctl enable --now unifibregps-sync.service
 sudo systemctl enable --now unifibregps-watch.service
 
 cat <<EOF
-Installed systemd watcher service.
+Installed systemd services.
 
 Service user: ${SERVICE_USER}
 Service group: ${SERVICE_GROUP}
 Project path: ${PROJECT_PATH}
 
+unifibregps-sync.service copies new files from JSON_DROP_DIR into the JSON_SOURCE_DIR inbox.
+unifibregps-watch.service runs the importer container watching the inbox and archiving processed files.
+
 Useful commands:
-  sudo systemctl status unifibregps-watch.service
+  sudo systemctl status unifibregps-sync.service unifibregps-watch.service
+  sudo journalctl -u unifibregps-sync.service -f
   sudo journalctl -u unifibregps-watch.service -f
 EOF
