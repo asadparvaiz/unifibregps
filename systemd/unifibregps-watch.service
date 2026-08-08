@@ -1,8 +1,8 @@
 [Unit]
 Description=Watch the Unifibre GPS drop folder and invoke imports
-After=docker.service network-online.target mariadb.service
+After=snap.docker.dockerd.service network-online.target
 Wants=network-online.target
-Requires=docker.service
+Requires=snap.docker.dockerd.service
 
 [Service]
 Type=simple
