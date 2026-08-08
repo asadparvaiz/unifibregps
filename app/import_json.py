@@ -778,13 +778,13 @@ def run_watch_loop() -> int:
     except ImportError as exc:
         raise SystemExit("Missing dependency 'watchdog'. Install it with: pip install -r requirements.txt") from exc
 
-    source_dir = Path(env("JSON_SOURCE_DIR"))
+    source_dir = Path(env("JSON_INPUT_DIR", "/json-source"))
     archive_dir = Path(env("JSON_ARCHIVE_DIR", str(source_dir / "archive")))
     stable_seconds = float(env("FILE_STABLE_SECONDS", "60"))
     file_pattern = env("JSON_FILE_PATTERN", "*.json")
 
     if not source_dir.exists():
-        raise SystemExit(f"JSON source directory not found: {source_dir}")
+        raise SystemExit(f"JSON input directory not found: {source_dir}")
     archive_dir.mkdir(parents=True, exist_ok=True)
 
     queue: Queue[Path] = Queue()
