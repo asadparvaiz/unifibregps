@@ -7,6 +7,7 @@ Requires=docker.service
 [Service]
 Type=simple
 WorkingDirectory=/opt/unifibregps
+Environment=PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/snap/bin
 ExecStart=/opt/unifibregps/scripts/watch_json_drop.sh
 Restart=always
 RestartSec=5
