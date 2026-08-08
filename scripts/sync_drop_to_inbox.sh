@@ -40,21 +40,36 @@ fi
 
 FILE_PATTERN="${JSON_FILE_PATTERN:-*.json}"
 
-mkdir -p "${INBOX_DIR}"
+# Track which drop-folder files have already been copied into the inbox,
+# using durable marker files that are independent of the inbox itself.
+# The importer archives (moves) files out of the inbox after import, so
+# comparing against the live inbox contents would cause every already
+# processed file to be endlessly re-copied and re-imported.
+STATE_DIR="${PROJECT_DIR}/var/synced-markers"
+
+mkdir -p "${INBOX_DIR}" "${STATE_DIR}"
 
 if ! command -v inotifywait >/dev/null 2>&1; then
   echo "inotifywait not found. Install inotify-tools." >&2
   exit 1
 fi
 
-if ! command -v rsync >/dev/null 2>&1; then
-  echo "rsync not found. Install rsync." >&2
-  exit 1
-fi
-
 sync_new_files() {
-  rsync -a --ignore-existing --include="${FILE_PATTERN}" --exclude='*' \
-    "${DROP_DIR}/" "${INBOX_DIR}/"
+  local file name marker
+  shopt -s nullglob
+  for file in "${DROP_DIR}"/${FILE_PATTERN}; do
+    [[ -f "${file}" ]] || continue
+    name="$(basename "${file}")"
+    marker="${STATE_DIR}/${name}.synced"
+    if [[ -e "${marker}" ]]; then
+      continue
+    fi
+    cp -p "${file}" "${INBOX_DIR}/${name}.part"
+    mv "${INBOX_DIR}/${name}.part" "${INBOX_DIR}/${name}"
+    touch "${marker}"
+    echo "Copied ${name} into inbox ${INBOX_DIR}"
+  done
+  shopt -u nullglob
 }
 
 echo "Watching ${DROP_DIR} for close_write and moved_to events"
